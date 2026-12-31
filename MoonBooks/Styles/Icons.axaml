@@ -1,0 +1,35 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 24×24 grid. Inner contours wind opposite the outer one so NonZero fill punches a hole. -->
+    <StreamGeometry x:Key="IconMinimize">M5,11 H19 V13 H5 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconMaximize">M5,5 H19 V19 H5 Z M7.7,7.7 V16.3 H16.3 V7.7 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconRestore">M9,5 H19 V15 H17 V7 H9 Z M5,9 H15 V19 H5 Z M7.4,11.4 V16.6 H12.6 V11.4 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconClose">M6.1,4.7 L12,10.6 L17.9,4.7 L19.3,6.1 L13.4,12 L19.3,17.9 L17.9,19.3 L12,13.4 L6.1,19.3 L4.7,17.9 L10.6,12 L4.7,6.1 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconBack">M11.2,5.2 L5.4,12 L11.2,18.8 L12.8,17.2 L9.2,13.2 H18.6 V10.8 H9.2 L12.8,6.8 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconMenu">M4,6 H20 V8 H4 Z M4,11 H20 V13 H4 Z M4,16 H20 V18 H4 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconMinus">M5,11 H19 V13 H5 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconPlus">M11,5 H13 V11 H19 V13 H13 V19 H11 V13 H5 V11 H11 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconBookmark">M7,4 H17 V20 L12,16.2 L7,20 Z M9,6.2 V16.3 L12,14.2 L15,16.3 V6.2 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconBookmarkFilled">M7,4 H17 V20 L12,16.2 L7,20 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconMoon">M15.2,3.6 A8.2,8.2 0 1 0 15.2,20.4 A6.3,6.3 0 1 1 15.2,3.6 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconSearch">M10.6,5.2 A5.2,5.2 0 1 0 10.6,15.6 A5.2,5.2 0 1 0 10.6,5.2 Z M10.6,7.5 A2.9,2.9 0 1 1 10.6,13.3 A2.9,2.9 0 1 1 10.6,7.5 Z M14.3,14.5 L18.6,18.8 L16.9,20.5 L12.6,16.2 Z</StreamGeometry>
+    <StreamGeometry x:Key="ReaderBack">M20 12 H4 M11 5 L4 12 L11 19</StreamGeometry>
+    <StreamGeometry x:Key="ReaderFind">M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 M16 16 L22 22</StreamGeometry>
+    <StreamGeometry x:Key="ReaderBookmark">M5 3 H19 V22 L12 17 L5 22 Z</StreamGeometry>
+    <StreamGeometry x:Key="ReaderExpand">M3 9 V3 H9 M15 3 H21 V9 M21 15 V21 H15 M9 21 H3 V15</StreamGeometry>
+    <StreamGeometry x:Key="ReaderPrev">M5 4 V20 M19 4 L10 12 L19 20</StreamGeometry>
+    <StreamGeometry x:Key="ReaderNext">M19 4 V20 M5 4 L14 12 L5 20</StreamGeometry>
+    <StreamGeometry x:Key="ReaderList">M3 5 H4 M3 12 H4 M3 19 H4 M9 5 H21 M9 12 H21 M9 19 H21</StreamGeometry>
+    <StreamGeometry x:Key="ReaderNotes">M19 12 V21 H3 V5 H12 M9 15 L10 11 L19 2 L22 5 L13 14 Z M17 4 L20 7</StreamGeometry>
+    <StreamGeometry x:Key="ReaderSun">M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12 M12 1 V3 M12 21 V23 M1 12 H3 M21 12 H23 M4 4 L5.5 5.5 M18.5 18.5 L20 20 M4 20 L5.5 18.5 M18.5 5.5 L20 4</StreamGeometry>
+    <StreamGeometry x:Key="ReaderMoon">M21 15 A9.5 9.5 0 1 1 9 3 A9.5 9.5 0 0 0 21 15 Z</StreamGeometry>
+    <StreamGeometry x:Key="ReaderScroll">M12 2 V22 M7 7 L12 2 L17 7 M7 17 L12 22 L17 17 M4 2 V22 M20 2 V22</StreamGeometry>
+    <StreamGeometry x:Key="ReaderPages">M12 6 Q7 3 2 5 V20 Q7 18 12 21 Q17 18 22 20 V5 Q17 3 12 6 V21</StreamGeometry>
+    <StreamGeometry x:Key="ReaderPlay">M21.5 12 A9.5 9.5 0 1 1 2.5 12 A9.5 9.5 0 1 1 21.5 12 M10 8 L16 12 L10 16 Z</StreamGeometry>
+    <StreamGeometry x:Key="ReaderPause">M21.5 12 A9.5 9.5 0 1 1 2.5 12 A9.5 9.5 0 1 1 21.5 12 M10 9 V15 M14 9 V15</StreamGeometry>
+    <StreamGeometry x:Key="ReaderAdjust">M3 5 H6 M10 5 H21 M3 12 H14 M18 12 H21 M3 19 H6 M10 19 H21 M6 3 H10 V7 H6 Z M14 10 H18 V14 H14 Z M6 17 H10 V21 H6 Z</StreamGeometry>
+    <StreamGeometry x:Key="ReaderClose">M5 5 L19 19 M5 19 L19 5</StreamGeometry>
+    <StreamGeometry x:Key="ReaderRemove">M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17</StreamGeometry>
+    <StreamGeometry x:Key="ReaderSound">M2 9 H6 L12 4 V20 L6 15 H2 Z M16 8 Q20 12 16 16 M19 4 Q26 12 19 20</StreamGeometry>
+    <StreamGeometry x:Key="ReaderHeadphones">M3 16 V12 A9 9 0 0 1 21 12 V16 M3 14 Q3 12 5 12 H8 V21 H6 Q3 21 3 18 Z M21 14 Q21 12 19 12 H16 V21 H18 Q21 21 21 18 Z</StreamGeometry>
+</ResourceDictionary>

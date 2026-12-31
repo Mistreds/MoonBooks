@@ -30,7 +30,7 @@ public sealed class DialogService : IDialogService
             AllowMultiple = true,
             FileTypeFilter =
             [
-                new FilePickerFileType("Книги") { Patterns = ["*.fb2", "*.epub"] },
+                new FilePickerFileType("Книги") { Patterns = ["*.fb2", "*.fb2.zip", "*.epub", "*.txt"] },
             ],
         });
         return files.Select(file => file.TryGetLocalPath()).Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>().ToList();

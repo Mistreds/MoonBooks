@@ -8,18 +8,17 @@ public sealed class ChapterContent
 {
     public required string Title { get; init; }
     public required IReadOnlyList<ContentBlock> Blocks { get; init; }
-    public string PlainText { get; init; } = string.Empty;
     public int PlainTextLength { get; init; }
+
+    public string PlainText => global::MoonBooks.Core.Content.PlainText.FromBlocks(Blocks);
 
     public static ChapterContent Create(string title, IReadOnlyList<ContentBlock> blocks)
     {
-        var text = global::MoonBooks.Core.Content.PlainText.FromBlocks(blocks);
         return new ChapterContent
         {
             Title = string.IsNullOrWhiteSpace(title) ? "Глава" : title.Trim(),
             Blocks = blocks,
-            PlainText = text,
-            PlainTextLength = text.Length,
+            PlainTextLength = global::MoonBooks.Core.Content.PlainText.Measure(blocks),
         };
     }
 }
@@ -33,4 +32,25 @@ public sealed class BookContent
     public FootnoteMap Footnotes { get; init; } = new();
 
     public int TotalChars => Chapters.Sum(chapter => chapter.PlainTextLength);
+
+    public static BookContent FromLengths(IReadOnlyList<global::MoonBooks.Core.Parsing.ChapterMeta> chapters, IReadOnlyList<TocEntry> toc, FootnoteMap footnotes)
+    {
+        var list = new List<ChapterContent>(chapters.Count);
+        foreach (var chapter in chapters)
+        {
+            list.Add(new ChapterContent
+            {
+                Title = chapter.Title,
+                Blocks = [],
+                PlainTextLength = chapter.PlainTextLength,
+            });
+        }
+
+        return new BookContent
+        {
+            Chapters = list,
+            Toc = toc,
+            Footnotes = footnotes,
+        };
+    }
 }

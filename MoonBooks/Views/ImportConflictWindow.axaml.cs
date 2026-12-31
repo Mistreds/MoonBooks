@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using MoonBooks.Services;
 
@@ -28,5 +29,17 @@ public partial class ImportConflictWindow : Window
     {
         Choice = choice;
         Close();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            CloseWith(ConflictResolution.Skip);
+            e.Handled = true;
+            return;
+        }
+
+        base.OnKeyDown(e);
     }
 }

@@ -47,6 +47,7 @@ public sealed class LibraryFolderService : ILibraryFolderService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var books = await db.Books.AsNoTracking().Where(book => !book.IsMissing).ToListAsync(ct);
         var copied = new List<(string Source, string Dest)>();
+        string? pending = null;
         try
         {
             foreach (var book in books)
@@ -57,20 +58,29 @@ public sealed class LibraryFolderService : ILibraryFolderService
                     throw new IOException($"Нет файла «{book.FileName}». Перенос отменён.");
 
                 var dest = Path.Combine(destination, book.FileName);
-                var partial = dest + ".partial";
-                File.Copy(source, partial, overwrite: true);
+                if (File.Exists(dest))
+                    throw new IOException($"В новой папке уже есть «{book.FileName}». Перенос отменён.");
+                pending = Path.Combine(destination, $"{Guid.NewGuid():N}.partial");
+                File.Copy(source, pending);
                 var sourceHash = await FileHashing.Sha256FileAsync(source, ct);
-                var copyHash = await FileHashing.Sha256FileAsync(partial, ct);
+                var copyHash = await FileHashing.Sha256FileAsync(pending, ct);
                 if (!string.Equals(sourceHash, copyHash, StringComparison.OrdinalIgnoreCase))
                     throw new IOException($"Копия «{book.FileName}» не совпала с оригиналом.");
 
-                File.Move(partial, dest, overwrite: true);
+                File.Move(pending, dest);
+                pending = null;
                 copied.Add((source, dest));
             }
+            await _settings.UpdateAsync(settings => settings.LibraryPath = destination, ct);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
-            Rollback(copied, destination);
+            if (pending is not null)
+                File.Delete(pending);
+            foreach (var (_, dest) in copied)
+                File.Delete(dest);
+            if (ex is OperationCanceledException)
+                throw;
             return new FolderMoveResult(false, ex.Message, 0);
         }
 
@@ -80,22 +90,6 @@ public sealed class LibraryFolderService : ILibraryFolderService
                 File.Delete(source);
         }
 
-        await _settings.UpdateAsync(settings => settings.LibraryPath = destination, ct);
         return new FolderMoveResult(true, null, copied.Count);
-    }
-
-    private static void Rollback(List<(string Source, string Dest)> copied, string destination)
-    {
-        foreach (var (_, dest) in copied)
-        {
-            if (File.Exists(dest))
-                File.Delete(dest);
-        }
-
-        if (!Directory.Exists(destination))
-            return;
-
-        foreach (var partial in Directory.EnumerateFiles(destination, "*.partial"))
-            File.Delete(partial);
     }
 }

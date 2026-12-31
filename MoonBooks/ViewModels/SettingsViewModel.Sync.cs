@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
 using MoonBooks.Services;
@@ -20,7 +22,7 @@ public sealed partial class SettingsViewModel
     private bool _autoAccept;
     private string _syncHint = "drive.file не видит файлы Moon+. Нужен scope drive.";
 
-    public void AttachSync(ISecretStore secrets, ISyncService sync)
+    public void AttachSync(ISecretStore secrets, ISyncProviderFactory providers)
     {
         var current = _settings.Current;
         SyncProvider = current.SyncProvider;
@@ -57,9 +59,17 @@ public sealed partial class SettingsViewModel
         });
         TestSyncCommand = ReactiveCommand.CreateFromTask(async () =>
         {
-            await SaveSyncCommand.Execute().FirstAsync();
-            await sync.SyncNowAsync();
-            Status = "Проверка соединения запущена.";
+            try
+            {
+                await SaveSyncCommand.Execute().FirstAsync();
+                Status = "Проверяем соединение…";
+                await providers.Create(_settings.Current).TestConnectionAsync(default);
+                Status = "Соединение установлено.";
+            }
+            catch (Exception ex)
+            {
+                Status = $"Не удалось проверить соединение. {ex.Message}";
+            }
         });
     }
 
@@ -69,16 +79,66 @@ public sealed partial class SettingsViewModel
     public ReactiveCommand<System.Reactive.Unit, System.Reactive.Unit> TestSyncCommand { get; private set; } =
         ReactiveCommand.Create(() => { });
 
+    public IReadOnlyList<LabeledOption<SyncProviderKind>> SyncProviderOptions { get; } =
+    [
+        new("Выключена", SyncProviderKind.None),
+        new("WebDAV", SyncProviderKind.WebDav),
+        new("Google Drive", SyncProviderKind.GoogleDrive),
+    ];
+
+    public IReadOnlyList<LabeledOption<SyncMode>> SyncModeOptions { get; } =
+    [
+        new("Только прогресс чтения", SyncMode.ReadingStatus),
+        new("Прогресс и файлы книг", SyncMode.StatusAndBooks),
+    ];
+
+    public bool UsesGoogle => SyncProvider == SyncProviderKind.GoogleDrive;
+    public bool UsesWebDav => SyncProvider == SyncProviderKind.WebDav;
+    public bool SyncEnabled => SyncProvider != SyncProviderKind.None;
+
     public SyncProviderKind SyncProvider
     {
         get => _syncProvider;
-        set => this.RaiseAndSetIfChanged(ref _syncProvider, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _syncProvider, value);
+            this.RaisePropertyChanged(nameof(SelectedSyncProvider));
+            this.RaisePropertyChanged(nameof(UsesGoogle));
+            this.RaisePropertyChanged(nameof(UsesWebDav));
+            this.RaisePropertyChanged(nameof(SyncEnabled));
+        }
+    }
+
+    public LabeledOption<SyncProviderKind> SelectedSyncProvider
+    {
+        get => SyncProviderOptions.First(option => option.Value == SyncProvider);
+        set
+        {
+            if (value is null || value.Value == SyncProvider)
+                return;
+            SyncProvider = value.Value;
+        }
     }
 
     public SyncMode SyncMode
     {
         get => _syncMode;
-        set => this.RaiseAndSetIfChanged(ref _syncMode, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _syncMode, value);
+            this.RaisePropertyChanged(nameof(SelectedSyncMode));
+        }
+    }
+
+    public LabeledOption<SyncMode> SelectedSyncMode
+    {
+        get => SyncModeOptions.First(option => option.Value == SyncMode);
+        set
+        {
+            if (value is null || value.Value == SyncMode)
+                return;
+            SyncMode = value.Value;
+        }
     }
 
     public string WebDavUrl

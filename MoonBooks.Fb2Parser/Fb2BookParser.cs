@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using Fb2.Document;
@@ -20,7 +21,8 @@ public sealed class Fb2BookParser : IBookParser
     }
 
     public bool CanParse(string path) =>
-        path.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase);
+        path.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".fb2.zip", StringComparison.OrdinalIgnoreCase);
 
     public async Task<BookMetadata> ReadMetadataAsync(Stream stream, CancellationToken ct)
     {
@@ -34,17 +36,47 @@ public sealed class Fb2BookParser : IBookParser
         return ReadContent(document);
     }
 
-    private static async Task<Fb2Document> LoadAsync(Stream stream, CancellationToken ct)
+    public async Task<IBookSession> OpenSessionAsync(string path, CancellationToken ct)
     {
-        var buffer = new MemoryStream();
+        await using var stream = File.OpenRead(path);
+        var document = await LoadAsync(stream, ct);
+        return new Fb2BookSession(document);
+    }
+
+    internal static async Task<Fb2Document> LoadAsync(Stream stream, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
         buffer.Position = 0;
+        if (buffer.GetBuffer().AsSpan(0, (int)buffer.Length).StartsWith("PK\u0003\u0004"u8))
+        {
+            using var archive = new ZipArchive(buffer, ZipArchiveMode.Read, leaveOpen: true);
+            var books = archive.Entries.Where(e => e.Name.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            if (books.Count != 1)
+                throw new InvalidDataException("В архиве должна быть одна книга FB2.");
+            var entry = books[0];
+            if (entry.Length is <= 0 or > 128 * 1024 * 1024)
+                throw new InvalidDataException("Размер распакованной FB2 должен быть от 1 байта до 128 МиБ.");
+            // Read only the chosen entry into bounded memory. Never extract archive paths.
+            await using var compressed = entry.Open();
+            var data = new byte[entry.Length];
+            await compressed.ReadExactlyAsync(data, ct);
+            if (compressed.ReadByte() >= 0)
+                throw new InvalidDataException("Неверный размер записи в архиве.");
+            using var source = new MemoryStream(data, writable: false);
+            return await ParseAsync(source, ct);
+        }
+        return await ParseAsync(buffer, ct);
+    }
+
+    private static async Task<Fb2Document> ParseAsync(Stream source, CancellationToken ct)
+    {
         var document = new Fb2Document();
-        await document.LoadAsync(buffer, new Fb2StreamLoadingOptions(false, false, false), ct);
+        await document.LoadAsync(source, new Fb2StreamLoadingOptions(false, false, false), ct);
         return document;
     }
 
-    private static BookMetadata ReadMetadata(Fb2Document document)
+    internal static BookMetadata ReadMetadata(Fb2Document document)
     {
         var titleInfo = document.Title;
         var title = TextOf(titleInfo?.GetFirstChild<BookTitle>()) ?? "Без названия";
@@ -93,7 +125,7 @@ public sealed class Fb2BookParser : IBookParser
         };
     }
 
-    private static BookContent ReadContent(Fb2Document document)
+    internal static BookContent ReadContent(Fb2Document document)
     {
         var resources = new Dictionary<string, BookResource>(StringComparer.OrdinalIgnoreCase);
         foreach (var binary in document.BinaryImages)
@@ -161,7 +193,7 @@ public sealed class Fb2BookParser : IBookParser
         };
     }
 
-    private static List<ContentBlock> ReadSectionBlocks(BodySection section, bool nestedHeadings)
+    internal static List<ContentBlock> ReadSectionBlocks(BodySection section, bool nestedHeadings)
     {
         var blocks = new List<ContentBlock>();
         foreach (var node in section.Content)
@@ -188,7 +220,7 @@ public sealed class Fb2BookParser : IBookParser
         return blocks;
     }
 
-    private static List<ContentBlock> ReadContainerBlocks(Fb2Container container, int headingLevel)
+    internal static List<ContentBlock> ReadContainerBlocks(Fb2Container container, int headingLevel)
     {
         var blocks = new List<ContentBlock>();
         foreach (var node in container.Content)
@@ -196,7 +228,7 @@ public sealed class Fb2BookParser : IBookParser
         return blocks;
     }
 
-    private static void AppendBlock(Fb2Node node, List<ContentBlock> blocks, int headingLevel)
+    internal static void AppendBlock(Fb2Node node, List<ContentBlock> blocks, int headingLevel)
     {
         switch (node)
         {
@@ -230,7 +262,7 @@ public sealed class Fb2BookParser : IBookParser
         }
     }
 
-    private static List<ContentBlock> ReadPoemLines(Poem poem)
+    internal static List<ContentBlock> ReadPoemLines(Poem poem)
     {
         var lines = new List<ContentBlock>();
         foreach (var node in poem.Content)
@@ -256,14 +288,14 @@ public sealed class Fb2BookParser : IBookParser
         return lines;
     }
 
-    private static string? Attribution(Fb2Container container)
+    internal static string? Attribution(Fb2Container container)
     {
         var author = container.GetFirstChild<TextAuthor>();
         var text = author is null ? null : InlineString(ReadInlines(author));
         return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
-    private static List<TextRun> ReadInlines(Fb2Container container, InlineStyle style = InlineStyle.None)
+    internal static List<TextRun> ReadInlines(Fb2Container container, InlineStyle style = InlineStyle.None)
     {
         var runs = new List<TextRun>();
         foreach (var node in container.Content)
@@ -302,7 +334,7 @@ public sealed class Fb2BookParser : IBookParser
         return runs;
     }
 
-    private static string SectionTitle(BodySection section)
+    internal static string SectionTitle(BodySection section)
     {
         var title = section.GetFirstChild<Title>();
         if (title is null)
@@ -311,10 +343,10 @@ public sealed class Fb2BookParser : IBookParser
         return string.IsNullOrWhiteSpace(text) ? "Глава" : text;
     }
 
-    private static string? TextOf(Fb2Element? element) =>
+    internal static string? TextOf(Fb2Element? element) =>
         string.IsNullOrWhiteSpace(element?.Content) ? null : element.Content.Trim();
 
-    private static string FormatAuthor(FbAuthor author)
+    internal static string FormatAuthor(FbAuthor author)
     {
         var parts = new[]
         {
@@ -328,7 +360,7 @@ public sealed class Fb2BookParser : IBookParser
         return author.GetFirstChild<Nickname>()?.Content?.Trim() ?? string.Empty;
     }
 
-    private static bool IsNotes(BookBody body)
+    internal static bool IsNotes(BookBody body)
     {
         if (!body.TryGetAttribute("name", out var name) || name is null)
             return false;
@@ -336,7 +368,7 @@ public sealed class Fb2BookParser : IBookParser
             || string.Equals(name.Value, "comments", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static byte[]? ReadCover(Fb2Document document, TitleInfo? titleInfo)
+    internal static byte[]? ReadCover(Fb2Document document, TitleInfo? titleInfo)
     {
         var image = titleInfo?.GetFirstChild<Coverpage>()?.GetFirstChild<Image>();
         if (image is null)
@@ -356,16 +388,16 @@ public sealed class Fb2BookParser : IBookParser
         }
     }
 
-    private static string ResourceId(Image image)
+    internal static string ResourceId(Image image)
     {
         if (!image.TryGetAttribute("href", out var href) || href is null)
             return string.Empty;
         return href.Value.Trim().TrimStart('#');
     }
 
-    private static string InlineString(IReadOnlyList<TextRun> runs) =>
+    internal static string InlineString(IReadOnlyList<TextRun> runs) =>
         string.Concat(runs.Select(run => run.Text)).Trim();
 
-    private static string StripWhitespace(string value) =>
+    internal static string StripWhitespace(string value) =>
         string.Concat(value.Where(ch => !char.IsWhiteSpace(ch)));
 }

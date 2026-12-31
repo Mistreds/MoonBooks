@@ -12,6 +12,47 @@ public class SettingsAndFolderTests : IDisposable
     public SettingsAndFolderTests() => Directory.CreateDirectory(_root);
 
     [Fact]
+    public async Task Move_cannot_replace_existing_book_or_delete_unrelated_partial_files()
+    {
+        var source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
+        var target = Directory.CreateDirectory(Path.Combine(_root, "target")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(source, "Kept.fb2"), "source");
+        await File.WriteAllTextAsync(Path.Combine(target, "Kept.fb2"), "other");
+        await File.WriteAllTextAsync(Path.Combine(target, "unrelated.partial"), "untouched");
+        var (settings, folder) = await CreateFolderServiceAsync(source);
+        var result = await folder.ChangeFolderAsync(target, true, default);
+        Assert.False(result.Success);
+        Assert.Equal(source, settings.Current.LibraryPath);
+        Assert.Equal("source", await File.ReadAllTextAsync(Path.Combine(source, "Kept.fb2")));
+        Assert.Equal("other", await File.ReadAllTextAsync(Path.Combine(target, "Kept.fb2")));
+        Assert.Equal("untouched", await File.ReadAllTextAsync(Path.Combine(target, "unrelated.partial")));
+    }
+
+    [Fact]
+    public async Task Parallel_edits_preserve_notes_and_clamp_reader_controls()
+    {
+        var path = Path.Combine(_root, "settings.json");
+        var library = Path.Combine(_root, "books");
+        var service = new SettingsService(path, library);
+        await Task.WhenAll(Enumerable.Range(0, 15).Select(i => service.UpdateAsync(s =>
+        {
+            s.Notes.Add(new LocalNote { BookId = i, Quote = "цитата", Color = HighlightColor.Mint });
+            s.Reader.Brightness = -1;
+            s.Reader.AutoScrollSpeed = 999;
+            s.Reader.Theme = ReaderThemeKind.Ink;
+            s.Reader.AllowSpread = false;
+        })));
+        var saved = new SettingsService(path, library).Current;
+        Assert.Equal(Enumerable.Range(0, 15).Select(i => (long)i), saved.Notes.Select(n => n.BookId).Order());
+        Assert.All(saved.Notes, n => Assert.Equal(HighlightColor.Mint, n.Color));
+        Assert.Equal(20, saved.Reader.Brightness);
+        Assert.Equal(120, saved.Reader.AutoScrollSpeed);
+        Assert.Equal(ReaderThemeKind.Ink, saved.Reader.Theme);
+        Assert.False(saved.Reader.AllowSpread);
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
     public async Task Settings_roundtrip_preserves_reader_view_mode_and_device()
     {
         var path = Path.Combine(_root, "settings.json");
@@ -25,6 +66,11 @@ public class SettingsAndFolderTests : IDisposable
             settings.Reader.FontSize = 22;
             settings.Reader.Theme = ReaderThemeKind.Black;
             settings.Reader.Bionic = true;
+            settings.Reader.LineSpacingFactor = 1.8;
+            settings.Reader.ParagraphSpacingFactor = 0.8;
+            settings.Reader.PageGap = 72;
+            settings.Reader.HorizontalMargin = 40;
+            settings.Reader.TapZoneWidthPercent = 18;
             settings.SyncProvider = SyncProviderKind.WebDav;
             settings.WatchLibrary = false;
         });
@@ -37,6 +83,25 @@ public class SettingsAndFolderTests : IDisposable
         Assert.True(reloaded.Current.Reader.Bionic);
         Assert.False(reloaded.Current.WatchLibrary);
         Assert.Equal(library, reloaded.Current.LibraryPath);
+        Assert.Equal(72, reloaded.Current.Reader.PageGap);
+        Assert.Equal(1.8, reloaded.Current.Reader.LineSpacingFactor);
+        Assert.Equal(0.8, reloaded.Current.Reader.ParagraphSpacingFactor);
+        Assert.Equal(40, reloaded.Current.Reader.HorizontalMargin);
+        Assert.Equal(18, reloaded.Current.Reader.TapZoneWidthPercent);
+    }
+
+    [Fact]
+    public void Legacy_line_spacing_preset_becomes_factor()
+    {
+        var path = Path.Combine(_root, "legacy.json");
+        File.WriteAllText(path, """{"reader":{"lineSpacing":"relaxed","fontSize":19}}""");
+        var service = new SettingsService(path, Path.Combine(_root, "legacy-lib"));
+        Assert.Equal(1.8, service.Current.Reader.LineSpacingFactor);
+        Assert.Equal(0.55, service.Current.Reader.ParagraphSpacingFactor);
+        Assert.Equal(48, service.Current.Reader.PageGap);
+        Assert.Equal(32, service.Current.Reader.HorizontalMargin);
+        Assert.Equal(12, service.Current.Reader.TapZoneWidthPercent);
+        Assert.Equal(19, service.Current.Reader.FontSize);
     }
 
     [Fact]

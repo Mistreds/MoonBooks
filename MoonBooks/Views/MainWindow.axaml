@@ -10,53 +10,98 @@
         MinWidth="720"
         MinHeight="640"
         Background="{DynamicResource CanvasBrush}"
-        WindowDecorations="None">
-    <Grid RowDefinitions="48,*">
-        <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}"
+        WindowDecorations="None"
+        CanResize="True">
+    <Panel>
+    <Panel.Styles>
+        <Style Selector="Border.resize">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="ZIndex" Value="20" />
+        </Style>
+        <Style Selector="Border.resize.corner">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="ZIndex" Value="21" />
+        </Style>
+    </Panel.Styles>
+    <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0" Height="44" IsVisible="{Binding ShowSidebar}" Background="{DynamicResource AccentBrush}"
                 BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1"
                 PointerPressed="TitleBar_OnPointerPressed">
             <Grid ColumnDefinitions="*,Auto" Margin="16,0,8,0">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Border Width="24" Height="24" CornerRadius="8" Background="{DynamicResource AccentBrush}" />
-                    <TextBlock Text="MOONBOOKS" FontSize="12" FontWeight="Bold" LetterSpacing="1.4" VerticalAlignment="Center" />
+                    <Border Width="24" Height="24" CornerRadius="8" Background="{DynamicResource AccentBrush}">
+                        <Path Data="{StaticResource ReaderMoon}" Width="19" Height="19" Stretch="Uniform"
+                              Stroke="White" StrokeThickness="1.8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="MoonBooks" Foreground="White" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Classes="icon" Content="—" Click="Minimize_OnClick" />
-                    <Button Classes="icon" Content="□" Click="Maximize_OnClick" />
-                    <Button Classes="icon" Content="×" Click="Close_OnClick" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button Classes="chrome" ToolTip.Tip="Свернуть" Click="Minimize_OnClick">
+                        <Path Data="{StaticResource IconMinimize}" />
+                    </Button>
+                    <Button x:Name="MaximizeButton" Classes="chrome" ToolTip.Tip="Развернуть" Click="Maximize_OnClick">
+                        <Path x:Name="MaximizeIcon" Data="{StaticResource IconMaximize}" />
+                    </Button>
+                    <Button Classes="chrome close" ToolTip.Tip="Закрыть" Click="Close_OnClick">
+                        <Path Data="{StaticResource IconClose}" />
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
-        <Grid Grid.Row="1" ColumnDefinitions="240,*">
-            <Border Grid.Column="0" IsVisible="{Binding ShowSidebar}" Background="{DynamicResource SurfaceBrush}"
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+            <Border Grid.Column="0" Width="218" IsVisible="{Binding ShowSidebar}" Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,1,0">
-                <DockPanel Margin="16">
+                <DockPanel Margin="12,20,12,16">
                     <StackPanel DockPanel.Dock="Bottom" Spacing="8">
-                        <TextBlock Text="{Binding SyncMessage}" Classes="caption" TextWrapping="Wrap" />
-                        <Button Content="Синхронизировать" Command="{Binding SyncCommand}" HorizontalAlignment="Stretch" />
-                        <Button Classes="nav" Content="Настройки" Command="{Binding ShowSettingsCommand}" />
+                        <TextBlock Text="{Binding SyncMessage}" Margin="12,8" Classes="caption" TextWrapping="Wrap" />
+                        <Button Classes="nav" Command="{Binding SyncCommand}" IsEnabled="{Binding CanSync}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Path Data="M3 11 A9 9 0 0 1 19 6 L21 9 M21 3 V9 H15 M21 13 A9 9 0 0 1 5 18 L3 15 M3 21 V15 H9"
+                                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" Fill="{x:Null}" />
+                                <TextBlock Text="Синхронизировать" />
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="nav" Classes.selected="{Binding IsSettingsPage}" Command="{Binding ShowSettingsCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Path Data="{StaticResource ReaderAdjust}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" Fill="{x:Null}" />
+                                <TextBlock Text="Настройки" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Полки" Classes="caption" Margin="8,0,0,8" />
-                        <Button Classes="nav" Content="Библиотека" Command="{Binding ShowLibraryCommand}" />
+                    <Grid RowDefinitions="Auto,Auto,*">
+                        <TextBlock Text="Моя полка" Classes="h2" Margin="12,2,0,18" />
+                        <Button Grid.Row="1" Classes="nav" Content="←  Библиотека" IsVisible="{Binding IsSettingsPage}" Command="{Binding ShowLibraryCommand}" />
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsLibraryPage}">
                         <ItemsControl ItemsSource="{Binding Library.Shelves}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ShelfFilterViewModel">
-                                    <Button Classes="nav"
+                                    <Button Classes="nav" MinHeight="42" Classes.selected="{Binding IsSelected}"
                                             Command="{Binding $parent[Window].((vm:ShellViewModel)DataContext).Library.SelectShelfCommand}"
                                             CommandParameter="{Binding}">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding Name}" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Count}" Classes="caption" />
+                                        <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="10">
+                                            <Path Data="{Binding Icon}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" Fill="{x:Null}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Count}" Classes="caption" VerticalAlignment="Center" Margin="8,0,0,0" />
                                         </Grid>
                                     </Button>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                    </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
                 </DockPanel>
             </Border>
             <ContentControl Grid.Column="1" Content="{Binding CurrentPage}" />
         </Grid>
     </Grid>
+        <Border Classes="resize" HorizontalAlignment="Left" Width="6" Cursor="SizeWestEast" Tag="West" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize" HorizontalAlignment="Right" Width="6" Cursor="SizeWestEast" Tag="East" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize" VerticalAlignment="Top" Height="6" Cursor="SizeNorthSouth" Tag="North" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize" VerticalAlignment="Bottom" Height="6" Cursor="SizeNorthSouth" Tag="South" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize corner" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="TopLeftCorner" Tag="NorthWest" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize corner" HorizontalAlignment="Right" VerticalAlignment="Top" Cursor="TopRightCorner" Tag="NorthEast" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize corner" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="BottomLeftCorner" Tag="SouthWest" PointerPressed="Resize_OnPointerPressed" />
+        <Border Classes="resize corner" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="BottomRightCorner" Tag="SouthEast" PointerPressed="Resize_OnPointerPressed" />
+    </Panel>
 </Window>

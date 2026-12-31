@@ -22,6 +22,7 @@ public sealed class BookImportService : IBookImportService
     private readonly IDbContextFactory<BookDbContext> _dbFactory;
     private readonly ICoverCache _covers;
     private readonly ICategoryService _categories;
+    private readonly ILibraryService? _library;
     private readonly SemaphoreSlim _persist = new(1, 1);
 
     public BookImportService(
@@ -29,13 +30,15 @@ public sealed class BookImportService : IBookImportService
         ISettingsService settings,
         IDbContextFactory<BookDbContext> dbFactory,
         ICoverCache covers,
-        ICategoryService categories)
+        ICategoryService categories,
+        ILibraryService? library = null)
     {
         _parsers = parsers.ToList();
         _settings = settings;
         _dbFactory = dbFactory;
         _covers = covers;
         _categories = categories;
+        _library = library;
     }
 
     public Task<ImportBatchResult> ImportFolderAsync(string folder, IProgress<ImportProgress>? progress, CancellationToken ct)
@@ -97,15 +100,21 @@ public sealed class BookImportService : IBookImportService
             if (parser is null)
                 return new ImportItemResult(path, ImportItemStatus.Skipped, null, "Формат не поддерживается.", null);
 
-            var bytes = await File.ReadAllBytesAsync(path, ct);
             string hash;
-            await using (var hashStream = new MemoryStream(bytes, writable: false))
+            await using (var hashStream = File.OpenRead(path))
                 hash = await FileHashing.Sha256Async(hashStream, ct);
 
-            await using var metaStream = new MemoryStream(bytes, writable: false);
-            var metadata = await parser.ReadMetadataAsync(metaStream, ct);
-            await using var contentStream = new MemoryStream(bytes, writable: false);
-            var content = await parser.ReadContentAsync(contentStream, ct);
+            BookMetadata metadata;
+            int chapterCount;
+            int totalChars;
+            await using (var session = await parser.OpenSessionAsync(path, ct))
+            {
+                metadata = session.Metadata;
+                chapterCount = session.Chapters.Count;
+                totalChars = session.TotalChars;
+            }
+
+            var fileSize = new FileInfo(path).Length;
 
             var library = _settings.Current.LibraryPath;
             Directory.CreateDirectory(library);
@@ -115,9 +124,21 @@ public sealed class BookImportService : IBookImportService
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(ct);
-                var sameHash = await db.Books.AsNoTracking().FirstOrDefaultAsync(book => book.FileHash == hash, ct);
+                var sameHash = await db.Books.FirstOrDefaultAsync(book => book.FileHash == hash, ct);
                 if (sameHash is not null && replaceBookId is null)
+                {
+                    var original = Path.Combine(library, sameHash.FileName);
+                    if (string.Equals(fileName, sameHash.FileName, StringComparison.OrdinalIgnoreCase)
+                        && (sameHash.IsMissing || !File.Exists(original)))
+                    {
+                        sameHash.IsMissing = false;
+                        sameHash.FileSize = fileSize;
+                        await PersistAsync(db, path, original, hash, replace: false, ct);
+                        _library?.Notify(new LibraryChanged(LibraryChangeKind.Upsert, sameHash.Id));
+                        return new ImportItemResult(path, ImportItemStatus.Imported, sameHash.Id, "Файл книги восстановлен.", null);
+                    }
                     return new ImportItemResult(path, ImportItemStatus.SkippedDuplicate, sameHash.Id, "Такая книга уже есть.", null);
+                }
 
                 var sameName = await db.Books.FirstOrDefaultAsync(book => book.FileName == fileName, ct);
                 if (sameName is not null && sameName.Id != replaceBookId && !string.Equals(sameName.FileHash, hash, StringComparison.OrdinalIgnoreCase))
@@ -131,13 +152,6 @@ public sealed class BookImportService : IBookImportService
                 }
 
                 var destination = Path.Combine(library, fileName);
-                if (!string.Equals(Path.GetFullPath(path), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
-                {
-                    var partial = destination + ".partial";
-                    await File.WriteAllBytesAsync(partial, bytes, ct);
-                    File.Move(partial, destination, overwrite: true);
-                }
-
                 var coverKey = await _covers.SaveAsync(hash, metadata.CoverBytes, ct);
                 Book book;
                 if (replaceBookId is not null)
@@ -169,11 +183,11 @@ public sealed class BookImportService : IBookImportService
                 book.SeriesIndex = metadata.SeriesIndex;
                 book.Format = metadata.Format;
                 book.FileName = fileName;
-                book.FileSize = bytes.LongLength;
+                book.FileSize = fileSize;
                 book.FileHash = hash;
                 book.CoverCacheKey = coverKey;
-                book.ChapterCount = content.Chapters.Count;
-                book.TotalChars = content.TotalChars;
+                book.ChapterCount = chapterCount;
+                book.TotalChars = totalChars;
                 book.IsMissing = false;
                 if (book.AddedAtUtc == default)
                     book.AddedAtUtc = DateTime.UtcNow;
@@ -194,7 +208,8 @@ public sealed class BookImportService : IBookImportService
                 }
 
                 await _categories.EnsureAutoGenresAsync(db, book, metadata, ct);
-                await db.SaveChangesAsync(ct);
+                await PersistAsync(db, path, destination, hash, replaceBookId.HasValue, ct);
+                _library?.Notify(new LibraryChanged(LibraryChangeKind.Upsert, book.Id));
                 return new ImportItemResult(path, ImportItemStatus.Imported, book.Id, null, null);
             }
             finally
@@ -208,17 +223,66 @@ public sealed class BookImportService : IBookImportService
         }
     }
 
+    private static async Task PersistAsync(BookDbContext db, string source, string destination,
+        string hash, bool replace, CancellationToken ct)
+    {
+        var exists = File.Exists(destination);
+        if (exists && (!replace || Path.GetFullPath(source) == Path.GetFullPath(destination)))
+        {
+            if (await FileHashing.Sha256FileAsync(destination, ct) != hash)
+                throw new IOException($"Файл «{Path.GetFileName(destination)}» изменился. Повторите импорт.");
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+
+        // Keep the original until the catalog update succeeds. Only explicit Replace
+        // may displace a file. A concurrent arrival must fail the move, never overwrite.
+        var staging = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.partial");
+        var backup = staging + ".bak";
+        try
+        {
+            await using (var input = File.OpenRead(source))
+            await using (var output = File.Open(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await input.CopyToAsync(output, ct);
+            if (await FileHashing.Sha256FileAsync(staging, ct) != hash)
+                throw new IOException("Содержимое файла изменилось при копировании.");
+            if (exists)
+                File.Replace(staging, destination, backup);
+            else
+                File.Move(staging, destination);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch
+            {
+                if (exists)
+                    File.Move(backup, destination, overwrite: true);
+                else
+                    File.Delete(destination);
+                throw;
+            }
+            if (exists)
+                File.Delete(backup);
+        }
+        finally
+        {
+            File.Delete(staging);
+        }
+    }
+
     private async Task<string> NextCopyNameAsync(string fileName, CancellationToken ct)
     {
-        var stem = Path.GetFileNameWithoutExtension(fileName);
-        var ext = Path.GetExtension(fileName);
+        var ext = fileName.EndsWith(".fb2.zip", StringComparison.OrdinalIgnoreCase)
+            ? fileName[^8..] : Path.GetExtension(fileName);
+        var stem = fileName[..^ext.Length];
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var names = await db.Books.Select(book => book.FileName).ToListAsync(ct);
         var taken = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
         for (var i = 2; i < 1000; i++)
         {
             var candidate = $"{stem} ({i}){ext}";
-            if (!taken.Contains(candidate))
+            if (!taken.Contains(candidate) && !File.Exists(Path.Combine(_settings.Current.LibraryPath, candidate)))
                 return candidate;
         }
 

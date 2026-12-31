@@ -27,10 +27,9 @@ public partial class App : Application
         AvaloniaXamlLoader.Load(this);
     }
 
-    public override void OnFrameworkInitializationCompleted()
+    public static IHost CreateHost(AppPaths paths)
     {
         var builder = Host.CreateApplicationBuilder();
-        var paths = new AppPaths();
         builder.Services.AddSingleton(paths);
         builder.Services.AddSingleton<ISettingsService>(new SettingsService(paths));
         if (OperatingSystem.IsWindows())
@@ -39,9 +38,10 @@ public partial class App : Application
             builder.Services.AddSingleton<ISecretStore, FileSecretStore>();
 
         builder.Services.AddDbContextFactory<BookDbContext>(options =>
-            options.UseSqlite($"Data Source={paths.DatabasePath}"));
+            options.UseSqlite($"Data Source={paths.DatabasePath}", sqlite => sqlite.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)));
         builder.Services.AddSingleton<IBookParser, Fb2BookParser>();
         builder.Services.AddSingleton<IBookParser, EpubBookParser>();
+        builder.Services.AddSingleton<IBookParser, TextBookParser>();
         builder.Services.AddSingleton<ICoverCache, CoverCache>();
         builder.Services.AddSingleton<ICategoryService, CategoryService>();
         builder.Services.AddSingleton<ILibraryFolderService, LibraryFolderService>();
@@ -56,22 +56,45 @@ public partial class App : Application
         builder.Services.AddSingleton<SyncScheduler>();
         builder.Services.AddSingleton<LibraryViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
-        builder.Services.AddTransient<ReaderViewModel>();
         builder.Services.AddSingleton<ShellViewModel>();
 
-        _host = builder.Build();
-        var settingsView = _host.Services.GetRequiredService<SettingsViewModel>();
-        settingsView.AttachSync(_host.Services.GetRequiredService<ISecretStore>(), _host.Services.GetRequiredService<ISyncService>());
+        var host = builder.Build();
+        var settingsView = host.Services.GetRequiredService<SettingsViewModel>();
+        settingsView.AttachSync(host.Services.GetRequiredService<ISecretStore>(), host.Services.GetRequiredService<ISyncProviderFactory>());
+        return host;
+    }
 
+    public override void OnFrameworkInitializationCompleted()
+    {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            _host = CreateHost(new AppPaths());
             var shell = _host.Services.GetRequiredService<ShellViewModel>();
             desktop.MainWindow = new MainWindow { DataContext = shell };
-            desktop.Exit += async (_, _) =>
+            var closing = false;
+            var readyToExit = false;
+            desktop.MainWindow.Closing += async (_, args) =>
             {
-                await shell.ShutdownAsync();
-                _host.Dispose();
+                if (readyToExit)
+                    return;
+                args.Cancel = true;
+                if (closing)
+                    return;
+                closing = true;
+                try
+                {
+                    await shell.ShutdownAsync();
+                    readyToExit = true;
+                    Dispatcher.UIThread.Post(desktop.MainWindow.Close);
+                }
+                catch (Exception ex)
+                {
+                    closing = false;
+                    await _host.Services.GetRequiredService<IDialogService>()
+                        .ShowMessageAsync("Не удалось сохранить данные", ex.Message);
+                }
             };
+            desktop.Exit += (_, _) => _host.Dispose();
             Dispatcher.UIThread.Post(async () => await shell.InitializeAsync());
         }
 

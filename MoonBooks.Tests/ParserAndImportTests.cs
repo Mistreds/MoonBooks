@@ -1,5 +1,5 @@
-using System.IO.Compression;
 using System.Text;
+using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
 using MoonBooks.Core.Domain;
 using MoonBooks.Core.Parsing;
@@ -18,6 +18,55 @@ public class ParserAndImportTests : IDisposable
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Directory.CreateDirectory(_root);
+    }
+
+    [Fact]
+    public async Task Fb2_zip_reads_one_nested_book_in_memory_and_rejects_an_ambiguous_archive()
+    {
+        var path = Path.Combine(_root, "Book.FB2.ZIP");
+        var parser = new Fb2BookParser();
+        Assert.True(parser.CanParse(path));
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            await using var text = new StreamWriter(zip.CreateEntry("nested/test.fb2").Open());
+            await text.WriteAsync(SampleFb2("utf-8"));
+        }
+        await using (var session = await parser.OpenSessionAsync(path, default))
+        {
+            Assert.Equal("Тестовая книга", session.Metadata.Title);
+            Assert.Equal(2, session.Chapters.Count);
+            Assert.Contains("Первый абзац.", (await session.GetChapterAsync(0, default)).PlainText);
+        }
+        Assert.False(Directory.Exists(Path.Combine(_root, "nested")));
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update)) zip.CreateEntry("another.fb2");
+        await Assert.ThrowsAsync<InvalidDataException>(() => parser.OpenSessionAsync(path, default));
+    }
+
+    [Theory]
+    [InlineData(65001)]
+    [InlineData(1251)]
+    [InlineData(1200)]
+    public async Task Text_import_preserves_dialogue_and_indexes_chapter_headings(int codePage)
+    {
+        var file = Path.Combine(_root, "Маяк.txt");
+        await File.WriteAllTextAsync(file, "Глава 1. Порт\r\n— Смотри!\r\n\r\nМоре.\r\nГлава 2\r\nТуман.", Encoding.GetEncoding(codePage));
+        var parser = new TextBookParser();
+        await using var session = await parser.OpenSessionAsync(file, default);
+        Assert.Equal(BookFormat.Txt, session.Metadata.Format);
+        Assert.Equal("Маяк", session.Metadata.Title);
+        Assert.Equal(["Глава 1. Порт", "Глава 2"], session.Toc.Select(t => t.Title));
+        Assert.Equal("Глава 1. Порт\n— Смотри!\n\nМоре.", (await session.GetChapterAsync(0, default)).PlainText);
+    }
+
+    [Fact]
+    public async Task Text_parser_splits_long_continuous_text_and_rejects_binary_input()
+    {
+        var parser = new TextBookParser();
+        using var buffer = new MemoryStream(Encoding.UTF8.GetBytes(new string('а', 47999) + "📚вторая"));
+        var content = await parser.ReadContentAsync(buffer, default);
+        Assert.Equal(2, content.Chapters.Count);
+        Assert.Equal("📚вторая", content.Chapters[1].PlainText);
+        await Assert.ThrowsAsync<InvalidDataException>(() => parser.ReadContentAsync(new MemoryStream([0, 0, 0]), default));
     }
 
     [Fact]
@@ -63,7 +112,7 @@ public class ParserAndImportTests : IDisposable
     [Fact]
     public async Task Epub_reads_spine_subject_and_footnote()
     {
-        var path = WriteSampleEpub(Path.Combine(_root, "tale.epub"));
+        var path = EpubSamples.WriteSampleEpub(Path.Combine(_root, "tale.epub"));
         var parser = new EpubBookParser();
         await using var stream = File.OpenRead(path);
         var metadata = await parser.ReadMetadataAsync(stream, default);
@@ -80,6 +129,33 @@ public class ParserAndImportTests : IDisposable
         Assert.True(content.Chapters[0].PlainTextLength > 0);
         Assert.Contains(content.Footnotes.Notes.Keys, key => key == "fn1");
         Assert.NotEmpty(content.Toc);
+    }
+
+    [Fact]
+    public async Task Epub_self_closing_title_keeps_body_svg_image_and_nav_title()
+    {
+        var path = EpubSamples.WriteBrokenTitleEpub(Path.Combine(_root, "broken-title.epub"));
+        var parser = new EpubBookParser();
+        await using var stream = File.OpenRead(path);
+        var metadata = await parser.ReadMetadataAsync(stream, default);
+        stream.Position = 0;
+        var content = await parser.ReadContentAsync(stream, default);
+
+        Assert.Equal("Битва", metadata.Title);
+        Assert.NotNull(metadata.CoverBytes);
+        Assert.Equal("Пролог", content.Chapters[0].Title);
+        Assert.Contains("Текст главы.", content.Chapters[0].PlainText);
+        Assert.Contains(content.Chapters[0].Blocks, block => block is MoonBooks.Core.Content.EmptyLineBlock);
+        Assert.Contains(content.Chapters[0].Blocks, block => block is MoonBooks.Core.Content.ImageBlock image && image.ResourceId.Contains("cover.jpg", StringComparison.OrdinalIgnoreCase));
+
+        stream.Position = 0;
+        await using var session = await parser.OpenSessionAsync(path, default);
+        var chapter = await session.GetChapterAsync(0, default);
+        Assert.Equal(content.Chapters[0].PlainTextLength, chapter.PlainTextLength);
+        Assert.Equal(content.Chapters[0].PlainText, chapter.PlainText);
+        var bytes = await session.GetResourceBytesAsync("images/cover.jpg", default);
+        Assert.NotNull(bytes);
+        Assert.True(bytes!.Length > 0);
     }
 
     [Fact]
@@ -157,7 +233,7 @@ public class ParserAndImportTests : IDisposable
         Assert.True((await check.Books.SingleAsync()).IsMissing);
     }
 
-    private static string SampleFb2(string encoding) =>
+    internal static string SampleFb2(string encoding) =>
         $"""
         <?xml version="1.0" encoding="{encoding}"?>
         <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
@@ -194,74 +270,6 @@ public class ParserAndImportTests : IDisposable
           <binary id="cover.jpg" content-type="image/jpeg">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==</binary>
         </FictionBook>
         """;
-
-    private static string WriteSampleEpub(string path)
-    {
-        if (File.Exists(path))
-            File.Delete(path);
-        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
-        var mime = archive.CreateEntry("mimetype", CompressionLevel.NoCompression);
-        using (var writer = new StreamWriter(mime.Open(), new UTF8Encoding(false)))
-            writer.Write("application/epub+zip");
-
-        Write(archive, "META-INF/container.xml", """
-            <?xml version="1.0"?>
-            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-              <rootfiles>
-                <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-              </rootfiles>
-            </container>
-            """);
-        Write(archive, "OEBPS/content.opf", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                <dc:identifier id="uid">id-1</dc:identifier>
-                <dc:title>Epub Tale</dc:title>
-                <dc:creator>Ann Writer</dc:creator>
-                <dc:language>en</dc:language>
-                <dc:subject>fantasy, space</dc:subject>
-                <dc:description>An annotation.</dc:description>
-                <meta name="calibre:series" content="Orbit"/>
-              </metadata>
-              <manifest>
-                <item id="chap" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-                <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-              </manifest>
-              <spine>
-                <itemref idref="chap"/>
-              </spine>
-            </package>
-            """);
-        Write(archive, "OEBPS/chapter1.xhtml", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-              <head><title>Chapter One</title></head>
-              <body>
-                <h1>Chapter One</h1>
-                <p>Hello paragraph.</p>
-                <p>See <a epub:type="noteref" href="#fn1">1</a>.</p>
-                <aside id="fn1" epub:type="footnote"><p>A note.</p></aside>
-              </body>
-            </html>
-            """);
-        Write(archive, "OEBPS/nav.xhtml", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-              <body>
-                <nav epub:type="toc"><ol><li><a href="chapter1.xhtml">Chapter One</a></li></ol></nav>
-              </body>
-            </html>
-            """);
-        return path;
-    }
-
-    private static void Write(ZipArchive archive, string name, string content)
-    {
-        var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
-        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-        writer.Write(content);
-    }
 
     private sealed class TestDbFactory(DbContextOptions<BookDbContext> options) : IDbContextFactory<BookDbContext>
     {

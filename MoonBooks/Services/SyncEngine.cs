@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using MoonBooks.Core.Domain;
+using MoonBooks.Core.IO;
 using MoonBooks.Core.Parsing;
 using MoonBooks.Core.Sync;
 using MoonBooks.Data;
@@ -27,6 +29,7 @@ public sealed class SyncEngine
     private readonly IMoonPlusPositionMapper _mapper;
     private readonly IEnumerable<IBookParser> _parsers;
     private readonly IBookImportService _import;
+    private readonly IDialogService? _dialogs;
 
     public SyncEngine(
         ISettingsService settings,
@@ -34,7 +37,8 @@ public sealed class SyncEngine
         ISyncProviderFactory providers,
         IMoonPlusPositionMapper mapper,
         IEnumerable<IBookParser> parsers,
-        IBookImportService import)
+        IBookImportService import,
+        IDialogService? dialogs = null)
     {
         _settings = settings;
         _dbFactory = dbFactory;
@@ -42,6 +46,7 @@ public sealed class SyncEngine
         _mapper = mapper;
         _parsers = parsers;
         _import = import;
+        _dialogs = dialogs;
     }
 
     public async Task<SyncRunResult> RunAsync(CancellationToken ct)
@@ -61,11 +66,11 @@ public sealed class SyncEngine
             return new SyncRunResult { Offline = true, Error = ex.Message };
         }
 
-        await FlushQueueAsync(provider, settings, ct);
-        var prompts = await SyncPositionsAsync(provider, settings, ct);
+        var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (settings.SyncMode == SyncMode.StatusAndBooks)
-            await SyncBooksAsync(provider, settings, ct);
-        await SyncLibraryMetaAsync(provider, settings, ct);
+            await SyncBooksAsync(provider, settings, conflicts, ct);
+        var prompts = await SyncPositionsAsync(provider, settings, conflicts, ct);
+        await SyncLibraryMetaAsync(provider, settings, conflicts, ct);
         return new SyncRunResult { Prompts = prompts };
     }
 
@@ -73,103 +78,191 @@ public sealed class SyncEngine
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var book = await db.Books.Include(item => item.ReadingState).SingleAsync(item => item.Id == prompt.BookId, ct);
+        if (book.ReadingState?.UpdatedAtUtc >= prompt.Remote.TimestampUnixMs)
+            return;
         var content = await TryReadContentAsync(book, ct);
         var position = _mapper.ToBookPosition(prompt.Remote, book, content);
         Apply(book, position, prompt.Remote.Percent, prompt.Remote.TimestampUnixMs, synced: true);
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task<IReadOnlyList<PositionPrompt>> SyncPositionsAsync(ISyncProvider provider, AppSettings settings, CancellationToken ct)
+    private async Task<IReadOnlyList<PositionPrompt>> SyncPositionsAsync(ISyncProvider provider, AppSettings settings,
+        HashSet<string> conflicts, CancellationToken ct)
     {
         var folder = CacheFolder(settings);
         await provider.EnsureFolderAsync(folder, ct);
-        var entries = await provider.ListAsync(folder, ct);
+        var entries = (await provider.ListAsync(folder, ct))
+            .Where(item => item.Path.EndsWith(".po", StringComparison.OrdinalIgnoreCase))
+            .ToLookup(item => Path.GetFileName(item.Path)[..^3], StringComparer.OrdinalIgnoreCase);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var books = await db.Books.Include(book => book.ReadingState).ToListAsync(ct);
+        var queue = await db.SyncQueue.Where(item => item.Kind == SyncQueueKind.UploadPosition).ToListAsync(ct);
+        var pending = queue.ToLookup(item => item.BookId);
+        var ids = books.Select(b => b.Id).ToHashSet();
+        db.SyncQueue.RemoveRange(queue.Where(item => !item.BookId.HasValue || !ids.Contains(item.BookId.Value)));
         var prompts = new List<PositionPrompt>();
-        var remoteNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var entry in entries)
+        // A queue item is a request to reconcile, never permission to overwrite the server.
+        foreach (var book in books)
         {
-            var name = Path.GetFileName(entry.Path);
-            if (!name.EndsWith(".po", StringComparison.OrdinalIgnoreCase))
+            if (conflicts.Contains(book.FileName))
                 continue;
-            var fileName = name[..^3];
-            remoteNames.Add(fileName);
-            var book = books.FirstOrDefault(item => string.Equals(item.FileName, fileName, StringComparison.OrdinalIgnoreCase));
-            if (book is null)
-                continue;
-
-            using var buffer = new MemoryStream();
-            await provider.DownloadAsync(entry.Path, buffer, ct);
-            var body = Encoding.UTF8.GetString(buffer.ToArray()).Trim();
-            if (body.Length == 0)
-                continue;
-            MoonPlusPosition remote;
-            try
+            var retries = pending[book.Id];
+            var state = book.ReadingState;
+            var stamp = state?.UpdatedAtUtc ?? 0;
+            var entry = entries[book.FileName].FirstOrDefault();
+            if (entry is null && retries.Any())
+                entry = await provider.GetAsync(folder + "/" + book.FileName + ".po", ct);
+            if (entry is not null)
             {
-                remote = MoonPlusPositionCodec.Parse(body);
-            }
-            catch (FormatException)
-            {
-                continue;
-            }
-
-            var localStamp = book.ReadingState?.UpdatedAtUtc ?? 0;
-            var localPercent = book.ReadingState?.Percent ?? 0;
-            if (remote.TimestampUnixMs > localStamp)
-            {
-                if (!settings.AutoAcceptRemotePosition && Math.Abs(remote.Percent - localPercent) > 5)
+                using var buffer = new MemoryStream();
+                await provider.DownloadAsync(entry.Path, buffer, ct);
+                MoonPlusPosition remote;
+                try
                 {
-                    prompts.Add(new PositionPrompt(book.Id, book.Title, remote.Percent, localPercent, remote));
+                    remote = MoonPlusPositionCodec.Parse(Encoding.UTF8.GetString(buffer.ToArray()));
+                }
+                catch (Exception ex) when (ex is FormatException or OverflowException)
+                {
                     continue;
                 }
 
-                var content = await TryReadContentAsync(book, ct);
-                var position = _mapper.ToBookPosition(remote, book, content);
-                Apply(book, position, remote.Percent, remote.TimestampUnixMs, synced: true);
+                if (remote.TimestampUnixMs >= stamp)
+                {
+                    db.SyncQueue.RemoveRange(retries);
+                    if (remote.TimestampUnixMs == stamp)
+                    {
+                        if (state is not null)
+                            state.SyncedAtUtc = stamp;
+                        continue;
+                    }
+                    var localPercent = state?.Percent ?? 0;
+                    if (!settings.AutoAcceptRemotePosition && Math.Abs(remote.Percent - localPercent) > 5)
+                        prompts.Add(new PositionPrompt(book.Id, book.Title, remote.Percent, localPercent, remote));
+                    else
+                    {
+                        var content = await TryReadContentAsync(book, ct);
+                        var position = _mapper.ToBookPosition(remote, book, content);
+                        Apply(book, position, remote.Percent, remote.TimestampUnixMs, synced: true);
+                    }
+                    continue;
+                }
             }
-            else if (book.ReadingState is not null && localStamp > remote.TimestampUnixMs && localStamp > (book.ReadingState.SyncedAtUtc ?? 0))
+
+            if (state is null || stamp <= (state.SyncedAtUtc ?? 0))
+            {
+                db.SyncQueue.RemoveRange(retries);
+                continue;
+            }
+            var retry = retries.FirstOrDefault();
+            if (retry?.NextAttemptUtc > DateTime.UtcNow)
+                continue;
+            try
             {
                 await UploadPositionAsync(provider, settings, book, ct);
+                db.SyncQueue.RemoveRange(retries);
             }
-        }
-
-        foreach (var book in books)
-        {
-            if (book.ReadingState is null || remoteNames.Contains(book.FileName))
-                continue;
-            if (book.ReadingState.UpdatedAtUtc > (book.ReadingState.SyncedAtUtc ?? 0))
-                await UploadPositionAsync(provider, settings, book, ct);
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (retry is null)
+                {
+                    retry = new SyncQueueItem { Kind = SyncQueueKind.UploadPosition, BookId = book.Id, Payload = book.Id.ToString() };
+                    db.SyncQueue.Add(retry);
+                }
+                retry.Attempts++;
+                retry.LastError = ex.Message;
+                retry.NextAttemptUtc = DateTime.UtcNow.AddSeconds(Math.Pow(2, Math.Min(retry.Attempts, 10)));
+                await db.SaveChangesAsync(ct);
+                throw;
+            }
         }
 
         await db.SaveChangesAsync(ct);
         return prompts;
     }
 
-    private async Task SyncBooksAsync(ISyncProvider provider, AppSettings settings, CancellationToken ct)
+    private async Task SyncBooksAsync(ISyncProvider provider, AppSettings settings, HashSet<string> conflicts, CancellationToken ct)
     {
         var folder = settings.MoonPlusBooksFolder.Trim('/');
         await provider.EnsureFolderAsync(folder, ct);
         var remote = await provider.ListAsync(folder, ct);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var local = await db.Books.AsNoTracking().ToListAsync(ct);
+        var account = settings.SyncProvider == SyncProviderKind.WebDav
+            ? settings.WebDavUrl + "\n" + settings.WebDavUser
+            : settings.GoogleDriveFolderId;
+        var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)));
         var localByName = local.ToDictionary(book => book.FileName, StringComparer.OrdinalIgnoreCase);
+        var known = await db.RemoteFileStates.ToDictionaryAsync(file => file.Path, ct);
 
         foreach (var entry in remote)
         {
             var name = Path.GetFileName(entry.Path);
-            if (!name.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+            if (!_parsers.Any(parser => parser.CanParse(name)))
                 continue;
-            if (localByName.TryGetValue(name, out var existing) && existing.FileSize == entry.Size)
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new IOException("Недопустимое имя файла на сервере.");
+
+            localByName.TryGetValue(name, out var existing);
+            var path = Path.Combine(settings.LibraryPath, existing?.FileName ?? name);
+            var key = $"{settings.SyncProvider}/{scope}/{folder}/{name}";
+            known.TryGetValue(key, out var previous);
+            if (existing is { IsMissing: false } && File.Exists(path) && existing.FileSize == entry.Size
+                && !string.IsNullOrEmpty(entry.ETag) && !entry.ETag.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+                && previous?.ETag == entry.ETag
+                && previous.LocalHash == existing.FileHash && await FileHashing.Sha256FileAsync(path, ct) == existing.FileHash)
                 continue;
 
-            var destination = Path.Combine(settings.LibraryPath, name);
-            Directory.CreateDirectory(settings.LibraryPath);
-            await using (var file = File.Create(destination))
-                await provider.DownloadAsync(entry.Path, file, ct);
-            await _import.ImportAsync([destination], null, ct);
+            // Download outside the watched directory, preserving the original extension for the parser.
+            var temp = Directory.CreateTempSubdirectory("moonbooks-sync-");
+            var staged = Path.Combine(temp.FullName, name);
+            try
+            {
+                await using (var file = File.Open(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await provider.DownloadAsync(entry.Path, file, ct);
+                if (entry.Size > 0 && new FileInfo(staged).Length != entry.Size)
+                    throw new IOException($"Не удалось полностью скачать «{name}».");
+                var hash = await FileHashing.Sha256FileAsync(staged, ct);
+                if (existing is not null && File.Exists(path) && await FileHashing.Sha256FileAsync(path, ct) != existing.FileHash)
+                    throw new IOException($"Файл «{name}» изменён на диске. Проверьте его перед синхронизацией.");
+
+                if (existing is null || existing.IsMissing || existing.FileHash != hash || !File.Exists(path))
+                {
+                    var item = (await _import.ImportAsync([staged], null, ct)).Items.Single();
+                    if (item.Conflict is { } conflict && _dialogs is not null)
+                    {
+                        var choice = await _dialogs.ShowConflictAsync(name);
+                        if (choice is ConflictResolution.Replace or ConflictResolution.KeepBoth)
+                            item = await _import.ResolveConflictAsync(conflict, choice.Value, ct);
+                        if (choice != ConflictResolution.Replace)
+                            conflicts.Add(name);
+                    }
+                    if (item.Status == ImportItemStatus.Failed)
+                        throw new IOException(item.Message ?? $"Не удалось импортировать «{name}».");
+                    if (item.Status != ImportItemStatus.Imported)
+                        conflicts.Add(name);
+                }
+                if (!conflicts.Contains(name) && !string.IsNullOrEmpty(entry.ETag))
+                {
+                    if (previous is null)
+                    {
+                        previous = new RemoteFileState { Path = key };
+                        db.RemoteFileStates.Add(previous);
+                        known[key] = previous;
+                    }
+                    previous.ETag = entry.ETag;
+                    previous.ModifiedUtc = entry.ModifiedUtc;
+                    previous.LocalHash = hash;
+                    previous.SyncedAtUtc = DateTime.UtcNow;
+                }
+            }
+            finally
+            {
+                File.Delete(staged);
+                temp.Delete();
+            }
         }
+        await db.SaveChangesAsync(ct);
 
         var remoteNames = new HashSet<string>(remote.Select(entry => Path.GetFileName(entry.Path)), StringComparer.OrdinalIgnoreCase);
         foreach (var book in local.Where(book => !book.IsMissing))
@@ -184,7 +277,7 @@ public sealed class SyncEngine
         }
     }
 
-    private async Task SyncLibraryMetaAsync(ISyncProvider provider, AppSettings settings, CancellationToken ct)
+    private async Task SyncLibraryMetaAsync(ISyncProvider provider, AppSettings settings, HashSet<string> conflicts, CancellationToken ct)
     {
         var folder = settings.MoonPlusBooksFolder.Trim('/') + "/.MoonBooks";
         await provider.EnsureFolderAsync(folder, ct);
@@ -199,22 +292,26 @@ public sealed class SyncEngine
             {
                 remote = JsonSerializer.Deserialize<MoonBooksSyncDocument>(buffer.ToArray(), SettingsService.JsonOptions);
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
-                remote = null;
+                throw new InvalidDataException("Не удалось прочитать moonbooks.json. Серверный файл сохранён.", ex);
             }
         }
 
         if (remote is not null)
-            await MergeMetaAsync(remote, ct);
+            await MergeMetaAsync(remote, conflicts, ct);
 
         var local = await BuildMetaAsync(ct);
+        // Keep remote category assignments for unresolved same-name books.
+        local.Assignments.RemoveAll(a => conflicts.Contains(a.FileName));
+        if (remote is not null)
+            local.Assignments.AddRange(remote.Assignments.Where(a => conflicts.Contains(a.FileName)));
         var payload = JsonSerializer.SerializeToUtf8Bytes(local, SettingsService.JsonOptions);
         await using var upload = new MemoryStream(payload);
         await provider.UploadAsync(path, upload, ct);
     }
 
-    private async Task MergeMetaAsync(MoonBooksSyncDocument remote, CancellationToken ct)
+    private async Task MergeMetaAsync(MoonBooksSyncDocument remote, HashSet<string> conflicts, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         foreach (var item in remote.Categories.Where(category => !category.IsSystem))
@@ -234,7 +331,7 @@ public sealed class SyncEngine
         }
 
         await db.SaveChangesAsync(ct);
-        foreach (var assignment in remote.Assignments)
+        foreach (var assignment in remote.Assignments.Where(a => !conflicts.Contains(a.FileName)))
         {
             var book = await db.Books.FirstOrDefaultAsync(item => item.FileName == assignment.FileName, ct);
             var category = await db.Categories.FirstOrDefaultAsync(item => item.Name == assignment.CategoryName, ct);
@@ -252,11 +349,14 @@ public sealed class SyncEngine
             }
         }
 
-        if (remote.Reader is not null && remote.ReaderUpdatedAtUtc > 0)
+        if (remote.Reader is not null && remote.ReaderUpdatedAtUtc > _settings.Current.ReaderUpdatedAtUtc)
         {
             await _settings.UpdateAsync(settings =>
             {
+                if (remote.ReaderUpdatedAtUtc <= settings.ReaderUpdatedAtUtc)
+                    return;
                 settings.Reader = remote.Reader;
+                settings.ReaderUpdatedAtUtc = remote.ReaderUpdatedAtUtc;
             }, ct);
         }
 
@@ -274,7 +374,7 @@ public sealed class SyncEngine
             SchemaVersion = 1,
             UpdatedAtUtc = now,
             Reader = _settings.Current.Reader,
-            ReaderUpdatedAtUtc = now,
+            ReaderUpdatedAtUtc = _settings.Current.ReaderUpdatedAtUtc,
             Categories = categories.Select(category => new SyncCategoryItem
             {
                 Name = category.Name,
@@ -332,43 +432,14 @@ public sealed class SyncEngine
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task FlushQueueAsync(ISyncProvider provider, AppSettings settings, CancellationToken ct)
-    {
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var due = await db.SyncQueue.Where(item => item.NextAttemptUtc <= DateTime.UtcNow).OrderBy(item => item.Id).ToListAsync(ct);
-        foreach (var item in due)
-        {
-            try
-            {
-                if (item.Kind == SyncQueueKind.UploadPosition && item.BookId is long bookId)
-                {
-                    var book = await db.Books.Include(entity => entity.ReadingState).FirstOrDefaultAsync(entity => entity.Id == bookId, ct);
-                    if (book?.ReadingState is not null)
-                        await UploadPositionAsync(provider, settings, book, ct);
-                }
-
-                db.SyncQueue.Remove(item);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                item.Attempts++;
-                item.LastError = ex.Message;
-                var seconds = Math.Min(1800, Math.Pow(2, Math.Min(item.Attempts, 10)));
-                item.NextAttemptUtc = DateTime.UtcNow.AddSeconds(seconds);
-            }
-        }
-
-        await db.SaveChangesAsync(ct);
-    }
-
     private async Task<Core.Content.BookContent?> TryReadContentAsync(Book book, CancellationToken ct)
     {
         var path = Path.Combine(_settings.Current.LibraryPath, book.FileName);
         var parser = _parsers.FirstOrDefault(item => item.CanParse(path));
         if (parser is null || !File.Exists(path))
             return null;
-        await using var stream = File.OpenRead(path);
-        return await parser.ReadContentAsync(stream, ct);
+        await using var session = await parser.OpenSessionAsync(path, ct);
+        return Core.Content.BookContent.FromLengths(session.Chapters, session.Toc, session.Footnotes);
     }
 
     private static void Apply(Book book, Core.Reading.BookPosition position, double percent, long stamp, bool synced)

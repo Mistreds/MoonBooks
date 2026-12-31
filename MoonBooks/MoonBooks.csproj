@@ -10,6 +10,7 @@
     <ItemGroup>
         <AvaloniaResource Include="Assets\**"/>
         <AvaloniaResource Include="Styles\**"/>
+        <None Update="Narration\worker.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>
@@ -36,6 +37,7 @@
         </PackageReference>
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
         <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+        <PackageReference Include="System.Speech" Version="10.0.0" />
         <PackageReference Include="Google.Apis.Auth" Version="1.78.0" />
         <PackageReference Include="Google.Apis.Drive.v3" Version="1.78.0.4313" />
         <PackageReference Include="NHyphenator" Version="2.0.0" />

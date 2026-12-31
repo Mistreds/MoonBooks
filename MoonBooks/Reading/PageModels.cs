@@ -16,7 +16,13 @@ public sealed class PageFragment
     public required string Text { get; init; }
     public int StartCharOffset { get; init; }
     public int EndCharOffset { get; init; }
+    public int BlockStartOffset { get; init; }
     public bool Partial { get; init; }
+    // Display text may include indentation and discretionary hyphens.
+    public int[]? SourceOffsets { get; init; }
+    public int OffsetAt(int index) => SourceOffsets is null
+        ? Math.Clamp(StartCharOffset + index, StartCharOffset, EndCharOffset)
+        : SourceOffsets[Math.Clamp(index, 0, SourceOffsets.Length - 1)];
 }
 
 public sealed class BlockSpan

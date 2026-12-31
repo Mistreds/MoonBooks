@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reactive;
 using System.Threading.Tasks;
 using MoonBooks.Services;
@@ -15,7 +16,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private bool _moveBooks = true;
     private LibraryViewMode _viewMode;
     private double _fontSize = 18;
-    private LineSpacingPreset _lineSpacing;
+    private double _lineSpacingFactor = 1.5;
+    private double _paragraphSpacingFactor = 0.55;
+    private double _pageGap = 48;
+    private double _horizontalMargin = 32;
+    private double _tapZoneWidthPercent = 12;
     private ReaderThemeKind _theme;
     private ReaderAlignment _alignment;
     private bool _hyphenation;
@@ -40,6 +45,22 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public IReadOnlyList<string> FontChoices { get; } =
         ["PT Serif", "Times New Roman", "Arial", "Verdana"];
 
+    public IReadOnlyList<LabeledOption<ReaderThemeKind>> ThemeOptions { get; } =
+    [
+        new("Белая", ReaderThemeKind.White),
+        new("Сепия", ReaderThemeKind.Sepia),
+        new("Серая", ReaderThemeKind.Gray),
+        new("Ночь", ReaderThemeKind.Black),
+        new("Шалфей", ReaderThemeKind.Sage),
+        new("Чернила", ReaderThemeKind.Ink),
+    ];
+
+    public IReadOnlyList<LabeledOption<ReaderAlignment>> AlignmentOptions { get; } =
+    [
+        new("По левому краю", ReaderAlignment.Left),
+        new("По ширине", ReaderAlignment.Justify),
+    ];
+
     public ReactiveCommand<Unit, Unit> SaveReaderCommand { get; }
     public ReactiveCommand<Unit, Unit> ChangeLibraryCommand { get; }
     public ReactiveCommand<LibraryViewMode, Unit> SetViewModeCommand { get; }
@@ -59,8 +80,25 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public LibraryViewMode ViewMode
     {
         get => _viewMode;
-        private set => this.RaiseAndSetIfChanged(ref _viewMode, value);
+        private set
+        {
+            this.RaiseAndSetIfChanged(ref _viewMode, value);
+            this.RaisePropertyChanged(nameof(IsShelvesMode));
+            this.RaisePropertyChanged(nameof(IsGridMode));
+            this.RaisePropertyChanged(nameof(IsListMode));
+            this.RaisePropertyChanged(nameof(ViewModeLabel));
+        }
     }
+
+    public bool IsShelvesMode => ViewMode == LibraryViewMode.Shelves;
+    public bool IsGridMode => ViewMode == LibraryViewMode.Grid;
+    public bool IsListMode => ViewMode == LibraryViewMode.List;
+    public string ViewModeLabel => ViewMode switch
+    {
+        LibraryViewMode.Shelves => "Сейчас: полки",
+        LibraryViewMode.List => "Сейчас: список",
+        _ => "Сейчас: сетка",
+    };
 
     public double FontSize
     {
@@ -68,22 +106,76 @@ public sealed partial class SettingsViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _fontSize, value);
     }
 
-    public LineSpacingPreset LineSpacing
+    public double LineSpacingFactor
     {
-        get => _lineSpacing;
-        set => this.RaiseAndSetIfChanged(ref _lineSpacing, value);
+        get => _lineSpacingFactor;
+        set => this.RaiseAndSetIfChanged(ref _lineSpacingFactor, value);
+    }
+
+    public double ParagraphSpacingFactor
+    {
+        get => _paragraphSpacingFactor;
+        set => this.RaiseAndSetIfChanged(ref _paragraphSpacingFactor, value);
+    }
+
+    public double PageGap
+    {
+        get => _pageGap;
+        set => this.RaiseAndSetIfChanged(ref _pageGap, value);
+    }
+
+    public double HorizontalMargin
+    {
+        get => _horizontalMargin;
+        set => this.RaiseAndSetIfChanged(ref _horizontalMargin, value);
+    }
+
+    public double TapZoneWidthPercent
+    {
+        get => _tapZoneWidthPercent;
+        set => this.RaiseAndSetIfChanged(ref _tapZoneWidthPercent, value);
     }
 
     public ReaderThemeKind Theme
     {
         get => _theme;
-        set => this.RaiseAndSetIfChanged(ref _theme, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _theme, value);
+            this.RaisePropertyChanged(nameof(SelectedTheme));
+        }
+    }
+
+    public LabeledOption<ReaderThemeKind> SelectedTheme
+    {
+        get => ThemeOptions.First(option => option.Value == Theme);
+        set
+        {
+            if (value is null || value.Value == Theme)
+                return;
+            Theme = value.Value;
+        }
     }
 
     public ReaderAlignment Alignment
     {
         get => _alignment;
-        set => this.RaiseAndSetIfChanged(ref _alignment, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _alignment, value);
+            this.RaisePropertyChanged(nameof(SelectedAlignment));
+        }
+    }
+
+    public LabeledOption<ReaderAlignment> SelectedAlignment
+    {
+        get => AlignmentOptions.First(option => option.Value == Alignment);
+        set
+        {
+            if (value is null || value.Value == Alignment)
+                return;
+            Alignment = value.Value;
+        }
     }
 
     public bool Hyphenation
@@ -131,6 +223,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public async Task ChangeLibraryAsync()
     {
         var result = await _libraryFolder.ChangeFolderAsync(LibraryPath, MoveBooks, default);
+        if (result.Success && WatchLibrary != _settings.Current.WatchLibrary)
+            await _settings.UpdateAsync(settings => settings.WatchLibrary = WatchLibrary);
         Status = result.Success
             ? result.Moved > 0 ? $"Папка изменена, перенесено книг: {result.Moved}." : "Папка библиотеки сохранена."
             : result.Error ?? "Не удалось сменить папку.";
@@ -145,11 +239,21 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     private async Task SaveReaderAsync()
     {
-        FontSize = Math.Clamp(FontSize, 12, 32);
+        FontSize = ReaderSettings.Snap(FontSize, 12, 32, 1);
+        LineSpacingFactor = ReaderSettings.Snap(LineSpacingFactor, 1, 2.4, 0.05);
+        ParagraphSpacingFactor = ReaderSettings.Snap(ParagraphSpacingFactor, 0, 1.5, 0.05);
+        PageGap = ReaderSettings.Snap(PageGap, 16, 120, 4);
+        HorizontalMargin = ReaderSettings.Snap(HorizontalMargin, 16, 96, 4);
+        TapZoneWidthPercent = ReaderSettings.Snap(TapZoneWidthPercent, 5, 35, 1);
         await _settings.UpdateAsync(settings =>
         {
+            settings.ReaderUpdatedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             settings.Reader.FontSize = FontSize;
-            settings.Reader.LineSpacing = LineSpacing;
+            settings.Reader.LineSpacingFactor = LineSpacingFactor;
+            settings.Reader.ParagraphSpacingFactor = ParagraphSpacingFactor;
+            settings.Reader.PageGap = PageGap;
+            settings.Reader.HorizontalMargin = HorizontalMargin;
+            settings.Reader.TapZoneWidthPercent = TapZoneWidthPercent;
             settings.Reader.Theme = Theme;
             settings.Reader.Alignment = Alignment;
             settings.Reader.Hyphenation = Hyphenation;
@@ -163,12 +267,18 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Status = "Настройки чтения сохранены.";
     }
 
+    public void Refresh() => Read(_settings.Current);
+
     private void Read(AppSettings settings)
     {
         _libraryPath = settings.LibraryPath;
         _viewMode = settings.ViewMode;
         _fontSize = settings.Reader.FontSize;
-        _lineSpacing = settings.Reader.LineSpacing;
+        _lineSpacingFactor = settings.Reader.LineSpacingFactor;
+        _paragraphSpacingFactor = settings.Reader.ParagraphSpacingFactor;
+        _pageGap = settings.Reader.PageGap;
+        _horizontalMargin = settings.Reader.HorizontalMargin;
+        _tapZoneWidthPercent = settings.Reader.TapZoneWidthPercent;
         _theme = settings.Reader.Theme;
         _alignment = settings.Reader.Alignment;
         _hyphenation = settings.Reader.Hyphenation;
@@ -178,4 +288,19 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _bionic = settings.Reader.Bionic;
         _watchLibrary = settings.WatchLibrary;
     }
+}
+
+public sealed class LabeledOption<T>
+    where T : struct
+{
+    public LabeledOption(string label, T value)
+    {
+        Label = label;
+        Value = value;
+    }
+
+    public string Label { get; }
+    public T Value { get; }
+
+    public override string ToString() => Label;
 }

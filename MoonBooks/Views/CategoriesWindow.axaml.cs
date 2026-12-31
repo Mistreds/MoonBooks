@@ -1,5 +1,6 @@
 using System.Linq;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using MoonBooks.Core.Domain;
 using MoonBooks.Services;
@@ -87,6 +88,18 @@ public partial class CategoriesWindow : Window
     }
 
     private void Close_OnClick(object? sender, RoutedEventArgs e) => Close();
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
 
     private sealed record CategoryRow(long Id, string Name, bool IsSystem, bool Assigned)
     {

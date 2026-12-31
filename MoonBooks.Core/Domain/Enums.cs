@@ -4,6 +4,7 @@ public enum BookFormat
 {
     Fb2 = 0,
     Epub = 1,
+    Txt = 2,
 }
 
 public enum BookStatus

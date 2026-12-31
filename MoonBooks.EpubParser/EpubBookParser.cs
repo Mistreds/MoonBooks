@@ -11,32 +11,53 @@ namespace MoonBooks.EpubParser;
 
 public sealed partial class EpubBookParser : IBookParser
 {
+    private static readonly IReadOnlyDictionary<string, BookResource> NoResources =
+        new Dictionary<string, BookResource>(StringComparer.OrdinalIgnoreCase);
+
     public bool CanParse(string path) =>
         path.EndsWith(".epub", StringComparison.OrdinalIgnoreCase);
 
     public async Task<BookMetadata> ReadMetadataAsync(Stream stream, CancellationToken ct)
     {
-        var book = await ReadBookAsync(stream, ct);
-        return ReadMetadata(book);
+        var book = await EpubReader.OpenBookAsync(new NonClosingStream(stream));
+        try
+        {
+            var cover = await book.ReadCoverAsync();
+            return CreateMetadata(book.Title, book.AuthorList, book.Schema, cover);
+        }
+        finally
+        {
+            book.Dispose();
+        }
     }
 
     public async Task<BookContent> ReadContentAsync(Stream stream, CancellationToken ct)
     {
-        var book = await ReadBookAsync(stream, ct);
-        return ReadContent(book);
+        var book = await EpubReader.OpenBookAsync(new NonClosingStream(stream));
+        var session = await EpubBookSession.CreateAsync(book, ct);
+        await using (session)
+        {
+            var chapters = new List<ChapterContent>(session.Chapters.Count);
+            for (var i = 0; i < session.Chapters.Count; i++)
+                chapters.Add(await session.GetChapterAsync(i, ct));
+            return new BookContent
+            {
+                Chapters = chapters,
+                Toc = session.Toc,
+                Footnotes = session.Footnotes,
+            };
+        }
     }
 
-    private static async Task<EpubBook> ReadBookAsync(Stream stream, CancellationToken ct)
+    public async Task<IBookSession> OpenSessionAsync(string path, CancellationToken ct)
     {
-        var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer, ct);
-        buffer.Position = 0;
-        return await EpubReader.ReadBookAsync(buffer);
+        var book = await EpubReader.OpenBookAsync(path);
+        return await EpubBookSession.CreateAsync(book, ct);
     }
 
-    private static BookMetadata ReadMetadata(EpubBook book)
+    internal static BookMetadata CreateMetadata(string? title, IReadOnlyList<string>? authors, EpubSchema schema, byte[]? cover)
     {
-        var metadata = book.Schema.Package.Metadata;
+        var metadata = schema.Package.Metadata;
         var genres = new List<string>();
         foreach (var subject in metadata.Subjects)
         {
@@ -59,89 +80,19 @@ public sealed partial class EpubBookParser : IBookParser
         var description = metadata.Descriptions.FirstOrDefault()?.Description;
         return new BookMetadata
         {
-            Title = string.IsNullOrWhiteSpace(book.Title) ? "Без названия" : book.Title.Trim(),
-            Authors = book.AuthorList?.Where(author => !string.IsNullOrWhiteSpace(author)).Select(author => author.Trim()).ToList() ?? [],
+            Title = string.IsNullOrWhiteSpace(title) ? "Без названия" : title.Trim(),
+            Authors = authors?.Where(author => !string.IsNullOrWhiteSpace(author)).Select(author => author.Trim()).ToList() ?? [],
             Series = series,
             SeriesIndex = seriesIndex,
             Genres = genres,
             Annotation = string.IsNullOrWhiteSpace(description) ? null : StripTags(description),
             Language = metadata.Languages.FirstOrDefault()?.Language,
-            CoverBytes = book.CoverImage,
+            CoverBytes = cover,
             Format = BookFormat.Epub,
         };
     }
 
-    private static BookContent ReadContent(EpubBook book)
-    {
-        var resources = new Dictionary<string, BookResource>(StringComparer.OrdinalIgnoreCase);
-        foreach (var image in book.Content.Images.Local)
-            resources[image.Key] = new BookResource(image.Key, image.ContentMimeType ?? "image/jpeg", image.Content ?? []);
-
-        var footnotes = new FootnoteMap();
-        var chapters = new List<ChapterContent>();
-        var titles = new string?[book.ReadingOrder.Count];
-        for (var i = 0; i < book.ReadingOrder.Count; i++)
-        {
-            var file = book.ReadingOrder[i];
-            var (blocks, chapterNotes) = ParseHtml(file.Content ?? string.Empty, file.Key, resources);
-            foreach (var note in chapterNotes)
-                footnotes.Add(note.Id, note.Title, note.Blocks);
-            var title = FirstHeading(blocks) ?? Path.GetFileNameWithoutExtension(file.Key);
-            titles[i] = title;
-            chapters.Add(ChapterContent.Create(title, blocks));
-        }
-
-        if (chapters.Count == 0)
-            chapters.Add(ChapterContent.Create(book.Title ?? "Книга", []));
-
-        var toc = new List<TocEntry>();
-        if (book.Navigation is not null)
-            WalkNav(book.Navigation, book.ReadingOrder, toc);
-
-        return new BookContent
-        {
-            Chapters = chapters,
-            Toc = toc,
-            Resources = resources,
-            Footnotes = footnotes,
-        };
-    }
-
-    private static void WalkNav(IEnumerable<EpubNavigationItem> items, IReadOnlyList<EpubLocalTextContentFile> spine, List<TocEntry> toc)
-    {
-        foreach (var item in items)
-        {
-            if (item.Link is not null)
-            {
-                var index = IndexOfSpine(spine, item.Link.ContentFilePath ?? item.HtmlContentFile?.Key);
-                if (index >= 0)
-                    toc.Add(new TocEntry(item.Title ?? $"Глава {index + 1}", index, 0));
-            }
-
-            if (item.NestedItems is { Count: > 0 })
-                WalkNav(item.NestedItems, spine, toc);
-        }
-    }
-
-    private static int IndexOfSpine(IReadOnlyList<EpubLocalTextContentFile> spine, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return -1;
-        var file = Path.GetFileName(path);
-        for (var i = 0; i < spine.Count; i++)
-        {
-            if (string.Equals(spine[i].Key, path, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(Path.GetFileName(spine[i].Key), file, StringComparison.OrdinalIgnoreCase))
-                return i;
-        }
-
-        return -1;
-    }
-
-    private static (List<ContentBlock> Blocks, List<Footnote> Notes) ParseHtml(
-        string html,
-        string chapterKey,
-        IReadOnlyDictionary<string, BookResource> resources)
+    internal static (List<ContentBlock> Blocks, List<Footnote> Notes) ParseHtml(string html, string chapterKey)
     {
         var blocks = new List<ContentBlock>();
         var notes = new List<Footnote>();
@@ -149,29 +100,69 @@ public sealed partial class EpubBookParser : IBookParser
             return (blocks, notes);
 
         var context = BrowsingContext.New(Configuration.Default);
-        var document = context.OpenAsync(req => req.Content(html)).GetAwaiter().GetResult();
+        var document = context.OpenAsync(req => req.Content(NormalizeXhtml(html))).GetAwaiter().GetResult();
         var body = document.Body;
         if (body is null)
             return (blocks, notes);
 
         foreach (var child in body.Children)
-            AppendElement(child, blocks, notes, chapterKey, resources);
+            AppendElement(child, blocks, notes, chapterKey);
         return (blocks, notes);
     }
+
+    internal static string? FirstHeading(IReadOnlyList<ContentBlock> blocks)
+    {
+        var heading = blocks.OfType<HeadingBlock>().FirstOrDefault();
+        if (heading is null)
+            return null;
+        var text = string.Concat(heading.Inlines.Select(run => run.Text)).Trim();
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    internal static int IndexOfSpine(IReadOnlyList<EpubLocalTextContentFileRef> spine, string? path)
+    {
+        path = CleanPath(path);
+        if (string.IsNullOrWhiteSpace(path))
+            return -1;
+        var file = Path.GetFileName(path);
+        for (var i = 0; i < spine.Count; i++)
+        {
+            var key = CleanPath(spine[i].Key);
+            var filePath = CleanPath(spine[i].FilePath);
+            if (string.Equals(key, path, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(filePath, path, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileName(key), file, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileName(filePath), file, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+
+        return -1;
+    }
+
+    internal static string? CleanPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        var hash = path.IndexOf('#');
+        if (hash >= 0)
+            path = path[..hash];
+        return path.Replace('\\', '/').Trim();
+    }
+
+    internal static string NormalizeXhtml(string html) => EmptyTagRegex().Replace(html, "<$1$2></$1>");
 
     private static void AppendElement(
         IElement element,
         List<ContentBlock> blocks,
         List<Footnote> notes,
-        string chapterKey,
-        IReadOnlyDictionary<string, BookResource> resources)
+        string chapterKey)
     {
         if (IsFootnote(element))
         {
             var id = element.Id ?? string.Empty;
             var inner = new List<ContentBlock>();
             foreach (var child in element.Children)
-                AppendElement(child, inner, notes, chapterKey, resources);
+                AppendElement(child, inner, notes, chapterKey);
             if (inner.Count == 0 && !string.IsNullOrWhiteSpace(element.TextContent))
                 inner.Add(new ParagraphBlock([new TextRun(element.TextContent.Trim())]));
             notes.Add(new Footnote(id, id, inner));
@@ -182,18 +173,28 @@ public sealed partial class EpubBookParser : IBookParser
         switch (name)
         {
             case "p":
-                blocks.Add(new ParagraphBlock(ReadHtmlInlines(element)));
+                if (HasClass(element, "empty-line"))
+                    blocks.Add(new EmptyLineBlock());
+                else if (HasClassPrefix(element, "subtitle"))
+                    blocks.Add(new HeadingBlock(3, ReadHtmlInlines(element)));
+                else
+                    blocks.Add(new ParagraphBlock(ReadHtmlInlines(element)));
                 break;
             case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
                 blocks.Add(new HeadingBlock(name[1] - '0', ReadHtmlInlines(element)));
                 break;
             case "img":
-                blocks.Add(new ImageBlock(ResolveImage(element.GetAttribute("src"), chapterKey, resources), element.GetAttribute("alt")));
+            case "image":
+                blocks.Add(new ImageBlock(ResolveImage(Href(element), chapterKey), element.GetAttribute("alt")));
+                break;
+            case "svg":
+                foreach (var child in element.Children)
+                    AppendElement(child, blocks, notes, chapterKey);
                 break;
             case "blockquote":
                 var quote = new List<ContentBlock>();
                 foreach (var child in element.Children)
-                    AppendElement(child, quote, notes, chapterKey, resources);
+                    AppendElement(child, quote, notes, chapterKey);
                 blocks.Add(new EpigraphBlock(quote));
                 break;
             case "pre":
@@ -203,9 +204,12 @@ public sealed partial class EpubBookParser : IBookParser
             case "br":
                 blocks.Add(new EmptyLineBlock());
                 break;
+            case "div" when HasClassPrefix(element, "title"):
+                blocks.Add(new HeadingBlock(HasClass(element, "title") ? 1 : 2, ReadHtmlInlines(element)));
+                break;
             default:
                 foreach (var child in element.Children)
-                    AppendElement(child, blocks, notes, chapterKey, resources);
+                    AppendElement(child, blocks, notes, chapterKey);
                 if (element.Children.Length == 0 && !string.IsNullOrWhiteSpace(element.TextContent) && name is "div" or "span" or "li")
                     blocks.Add(new ParagraphBlock([new TextRun(Collapse(element.TextContent))]));
                 break;
@@ -238,7 +242,8 @@ public sealed partial class EpubBookParser : IBookParser
                         var label = Collapse(child.TextContent);
                         runs.Add(new TextRun(string.IsNullOrWhiteSpace(label) ? id : label, style, id));
                     }
-                    else if (child.LocalName.Equals("img", StringComparison.OrdinalIgnoreCase))
+                    else if (child.LocalName.Equals("img", StringComparison.OrdinalIgnoreCase)
+                        || child.LocalName.Equals("image", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -282,26 +287,47 @@ public sealed partial class EpubBookParser : IBookParser
             ?? string.Empty;
     }
 
-    private static string ResolveImage(string? src, string chapterKey, IReadOnlyDictionary<string, BookResource> resources)
+    private static string? Href(IElement element)
+    {
+        var href = element.GetAttribute("href")
+            ?? element.GetAttribute("src")
+            ?? element.GetAttribute("xlink:href");
+        if (!string.IsNullOrWhiteSpace(href))
+            return href;
+        foreach (var attribute in element.Attributes)
+        {
+            if (attribute.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase))
+                return attribute.Value;
+        }
+
+        return null;
+    }
+
+    private static bool HasClass(IElement element, string className) =>
+        ClassNames(element).Any(name => name.Equals(className, StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasClassPrefix(IElement element, string prefix) =>
+        ClassNames(element).Any(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> ClassNames(IElement element)
+    {
+        var value = element.GetAttribute("class");
+        if (string.IsNullOrWhiteSpace(value))
+            yield break;
+        foreach (var part in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            yield return part;
+    }
+
+    private static string ResolveImage(string? src, string chapterKey)
     {
         if (string.IsNullOrWhiteSpace(src))
             return string.Empty;
-        if (resources.ContainsKey(src))
+        if (NoResources.ContainsKey(src))
             return src;
-        var file = Path.GetFileName(src);
-        var match = resources.Keys.FirstOrDefault(key =>
-            key.EndsWith(src, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(Path.GetFileName(key), file, StringComparison.OrdinalIgnoreCase));
-        return match ?? src;
-    }
-
-    private static string? FirstHeading(IReadOnlyList<ContentBlock> blocks)
-    {
-        var heading = blocks.OfType<HeadingBlock>().FirstOrDefault();
-        if (heading is null)
-            return null;
-        var text = string.Concat(heading.Inlines.Select(run => run.Text)).Trim();
-        return string.IsNullOrWhiteSpace(text) ? null : text;
+        var directory = Path.GetDirectoryName(chapterKey)?.Replace('\\', '/');
+        if (!string.IsNullOrEmpty(directory) && !src.Contains('/') && !src.Contains('\\'))
+            return directory + "/" + src;
+        return src.Replace('\\', '/');
     }
 
     private static string TitleCaseFirst(string value)
@@ -320,4 +346,38 @@ public sealed partial class EpubBookParser : IBookParser
 
     [GeneratedRegex("<[^>]+>")]
     private static partial Regex TagRegex();
+
+    [GeneratedRegex(@"<(title|image|p)(\s[^>]*?)?\s*/>", RegexOptions.IgnoreCase)]
+    private static partial Regex EmptyTagRegex();
+
+    private sealed class NonClosingStream : Stream
+    {
+        private readonly Stream _inner;
+
+        public NonClosingStream(Stream inner) => _inner = inner;
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => _inner.CanWrite;
+        public override long Length => _inner.Length;
+        public override long Position
+        {
+            get => _inner.Position;
+            set => _inner.Position = value;
+        }
+
+        public override void Flush() => _inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override void SetLength(long value) => _inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer, cancellationToken);
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
 }

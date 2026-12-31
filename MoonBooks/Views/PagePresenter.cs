@@ -7,6 +7,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using MoonBooks.Core.Content;
 using MoonBooks.Reading;
 using MoonBooks.Services;
@@ -24,10 +25,21 @@ public class PagePresenter : UserControl
     public static readonly StyledProperty<IReadOnlyDictionary<string, byte[]>?> ImagesProperty =
         AvaloniaProperty.Register<PagePresenter, IReadOnlyDictionary<string, byte[]>?>(nameof(Images));
 
+    public static readonly StyledProperty<IReadOnlyList<TextMark>?> MarksProperty =
+        AvaloniaProperty.Register<PagePresenter, IReadOnlyList<TextMark>?>(nameof(Marks));
+
+    public IReadOnlyList<TextMark>? Marks
+    {
+        get => GetValue(MarksProperty);
+        set => SetValue(MarksProperty, value);
+    }
+
     private readonly StackPanel _panel = new() { Spacing = 10 };
+    private readonly List<Bitmap> _bitmaps = [];
 
     public PagePresenter()
     {
+        ClipToBounds = true;
         Content = _panel;
     }
 
@@ -54,18 +66,25 @@ public class PagePresenter : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == SliceProperty || change.Property == ReaderSettingsProperty || change.Property == ImagesProperty)
+        if (change.Property == SliceProperty || change.Property == ReaderSettingsProperty || change.Property == ImagesProperty || change.Property == MarksProperty)
             Rebuild();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ReleaseBitmaps();
     }
 
     private void Rebuild()
     {
+        ReleaseBitmaps();
         _panel.Children.Clear();
         var slice = Slice;
         var settings = ReaderSettings ?? new ReaderSettings();
         if (slice is null)
             return;
-        _panel.Spacing = settings.FontSize * 0.55;
+        _panel.Spacing = settings.FontSize * settings.ParagraphSpacingFactor;
         foreach (var fragment in slice.Fragments)
             _panel.Children.Add(Build(fragment, settings));
     }
@@ -77,62 +96,95 @@ public class PagePresenter : UserControl
         if (fragment.Source is ImageBlock image)
             return BuildImage(image);
 
-        var block = new TextBlock
+        var block = new SelectableTextBlock
         {
+            Tag = fragment,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = font,
             FontSize = fragment.Source is HeadingBlock ? settings.FontSize * 1.35 : settings.FontSize,
-            LineHeight = settings.FontSize * settings.LineHeightFactor,
+            LineHeight = settings.FontSize * settings.LineHeightFactor * (fragment.Source is HeadingBlock ? 1.35 : 1),
             TextAlignment = fragment.Source is HeadingBlock or PoemBlock ? TextAlignment.Left : align,
             FontStyle = fragment.Source is EpigraphBlock ? FontStyle.Italic : FontStyle.Normal,
             Margin = fragment.Source is EpigraphBlock ? new Thickness(24, 0, 0, 0) : new Thickness(0),
         };
 
-        if (settings.Bionic && fragment.Source is not HeadingBlock)
+        var text = fragment.Text;
+        var marks = Marks?.Where(m => m.Start < fragment.EndCharOffset && m.Start + m.Length > fragment.StartCharOffset).ToArray() ?? [];
+        var runs = fragment.Source is ParagraphBlock p ? p.Inlines : [];
+        if (marks.Length == 0 && !settings.Bionic && runs.All(r => r.Style == InlineStyle.None && r.FootnoteId is null))
         {
-            foreach (var (text, bold) in Typography.BionicPieces(fragment.Text))
-            {
-                block.Inlines!.Add(new Run(text)
-                {
-                    FontWeight = bold ? FontWeight.Bold : FontWeight.Normal,
-                });
-            }
+            block.Text = text;
+            return block;
         }
-        else if (!fragment.Partial && fragment.Source is ParagraphBlock paragraph)
+
+        // Split runs at style and highlight boundaries without duplicating footnote labels.
+        var start = 0;
+        var runIndex = 0;
+        var runEnd = runs.Count > 0 ? runs[0].Text.Length : int.MaxValue;
+        var bold = settings.Bionic && fragment.Source is not HeadingBlock ? Typography.BionicPieces(text) : null;
+        var piece = 0;
+        var pieceEnd = bold?.FirstOrDefault().Text?.Length ?? int.MaxValue;
+        while (start < text.Length)
         {
-            foreach (var run in paragraph.Inlines)
+            var offset = fragment.OffsetAt(start);
+            while (runIndex < runs.Count && offset - fragment.BlockStartOffset >= runEnd)
             {
-                var inline = new Run(run.Text)
+                runIndex++;
+                if (runIndex < runs.Count) runEnd += runs[runIndex].Text.Length;
+            }
+            if (start >= pieceEnd && bold is not null && piece + 1 < bold.Count)
+                pieceEnd += bold[++piece].Text.Length;
+            var run = runIndex < runs.Count ? runs[runIndex] : null;
+            var end = Math.Min(pieceEnd, text.Length);
+            var limit = run is null ? int.MaxValue : fragment.BlockStartOffset + runEnd;
+            HighlightColor? color = null;
+            foreach (var mark in marks)
+            {
+                if (offset < mark.Start) limit = Math.Min(limit, mark.Start);
+                else if (offset < mark.Start + mark.Length)
                 {
-                    FontStyle = run.Style.HasFlag(InlineStyle.Emphasis) ? FontStyle.Italic : FontStyle.Normal,
-                    FontWeight = run.Style.HasFlag(InlineStyle.Strong) ? FontWeight.SemiBold : FontWeight.Normal,
-                };
-                block.Inlines!.Add(inline);
-                if (!string.IsNullOrWhiteSpace(run.FootnoteId))
-                {
-                    var id = run.FootnoteId;
-                    var link = new Button
-                    {
-                        Content = run.Text,
-                        Padding = new Thickness(0),
-                        Background = Brushes.Transparent,
-                        FontSize = settings.FontSize * 0.7,
-                        VerticalAlignment = VerticalAlignment.Top,
-                    };
-                    link.Click += (_, _) => FootnoteInvoked?.Invoke(this, id);
-                    block.Inlines.Add(new InlineUIContainer { Child = link });
+                    limit = Math.Min(limit, mark.Start + mark.Length);
+                    color = mark.Color;
                 }
             }
-
-            if (paragraph.Inlines.Count == 0)
-                block.Text = fragment.Text;
+            if (limit < fragment.EndCharOffset)
+            {
+                var i = start + 1;
+                while (i < end && fragment.OffsetAt(i) < limit) i++;
+                end = i;
+            }
+            var part = text[start..end];
+            var style = run?.Style ?? InlineStyle.None;
+            var inline = new Run(part)
+            {
+                FontStyle = style.HasFlag(InlineStyle.Emphasis) || fragment.Source is EpigraphBlock ? FontStyle.Italic : FontStyle.Normal,
+                FontWeight = (bold is not null && bold[piece].Bold) || style.HasFlag(InlineStyle.Strong) ? FontWeight.Bold : FontWeight.Normal
+            };
+            if (color.HasValue)
+                Highlight(inline, color.Value);
+            if (run?.FootnoteId is { Length: > 0 } id)
+            {
+                var link = new Button { Content = part, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0,
+                    Foreground = Brushes.Teal, FontSize = settings.FontSize * 0.8, VerticalAlignment = VerticalAlignment.Top };
+                link.Click += (_, _) => FootnoteInvoked?.Invoke(this, id);
+                block.Inlines!.Add(new InlineUIContainer { Child = link });
+            }
+            else
+                block.Inlines!.Add(inline);
+            start = end;
         }
-        else
-        {
-            block.Text = fragment.Text;
-        }
-
         return block;
+    }
+
+    internal static void Highlight(Run run, HighlightColor color)
+    {
+        run.Background = Brush.Parse(color switch
+        {
+            HighlightColor.Mint => "#A6E5C5",
+            HighlightColor.Rose => "#FFC3D2",
+            _ => "#FFE087",
+        });
+        run.Foreground = Brush.Parse("#222725");
     }
 
     private Control BuildImage(ImageBlock image)
@@ -141,7 +193,9 @@ public class PagePresenter : UserControl
             return new Border { Height = 24 };
         try
         {
-            var bitmap = new Bitmap(new MemoryStream(bytes));
+            var width = (int)Math.Clamp(Bounds.Width > 1 ? Bounds.Width : 760, 240, 1200);
+            var bitmap = Bitmap.DecodeToWidth(new MemoryStream(bytes), width);
+            _bitmaps.Add(bitmap);
             return new Image
             {
                 Source = bitmap,
@@ -154,5 +208,25 @@ public class PagePresenter : UserControl
         {
             return new Border { Height = 24 };
         }
+    }
+
+    private void ReleaseBitmaps()
+    {
+        if (_bitmaps.Count == 0)
+            return;
+        var pending = _bitmaps.ToArray();
+        _bitmaps.Clear();
+        foreach (var child in _panel.Children)
+        {
+            if (child is Image image)
+                image.Source = null;
+        }
+
+        // Disposing a bitmap that is still in the current frame blanks the whole window.
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var bitmap in pending)
+                bitmap.Dispose();
+        }, DispatcherPriority.Background);
     }
 }

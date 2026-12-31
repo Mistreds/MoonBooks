@@ -14,6 +14,7 @@ public sealed class SettingsService : ISettingsService
     private readonly string _path;
     private readonly string _defaultLibrary;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _writer = new(1, 1);
     private readonly Subject<AppSettings> _changes = new();
     private AppSettings _current;
 
@@ -51,9 +52,24 @@ public sealed class SettingsService : ISettingsService
 
     public async Task UpdateAsync(Action<AppSettings> mutate, CancellationToken ct = default)
     {
+        await _writer.WaitAsync(ct);
+        try
+        {
+            await WriteAsync(mutate, ct);
+        }
+        finally
+        {
+            _writer.Release();
+        }
+    }
+
+    private async Task WriteAsync(Action<AppSettings> mutate, CancellationToken ct)
+    {
         AppSettings snapshot;
+        string originalPath;
         lock (_gate)
         {
+            originalPath = _current.LibraryPath;
             mutate(_current);
             if (string.IsNullOrWhiteSpace(_current.LibraryPath))
                 _current.LibraryPath = _defaultLibrary;
@@ -61,13 +77,24 @@ public sealed class SettingsService : ISettingsService
                 _current.DeviceId = Guid.NewGuid();
             if (_current.Reader is null)
                 _current.Reader = new ReaderSettings();
+            _current.Reader.ApplyDefaultsAndClamp(lineSpacingFactorPresent: true);
             snapshot = Clone(_current);
         }
 
         var json = JsonSerializer.Serialize(snapshot, JsonOptions);
         var temp = _path + ".tmp";
-        await File.WriteAllTextAsync(temp, json, ct);
-        File.Move(temp, _path, overwrite: true);
+        try
+        {
+            await File.WriteAllTextAsync(temp, json, ct);
+            File.Move(temp, _path, overwrite: true);
+        }
+        catch
+        {
+            lock (_gate)
+                _current.LibraryPath = originalPath;
+            File.Delete(temp);
+            throw;
+        }
         _changes.OnNext(snapshot);
     }
 
@@ -86,10 +113,27 @@ public sealed class SettingsService : ISettingsService
         if (string.IsNullOrWhiteSpace(settings.LibraryPath))
             settings.LibraryPath = _defaultLibrary;
         settings.Reader ??= new ReaderSettings();
+        settings.Notes ??= [];
+        settings.Bookmarks ??= [];
+        settings.Reader.ApplyDefaultsAndClamp(HasLineSpacingFactor(json));
         if (settings.DeviceId == Guid.Empty)
             settings.DeviceId = Guid.NewGuid();
         Directory.CreateDirectory(settings.LibraryPath);
         return settings;
+    }
+
+    private static bool HasLineSpacingFactor(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("reader", out var reader)
+                && reader.TryGetProperty("lineSpacingFactor", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public static AppSettings Clone(AppSettings settings)

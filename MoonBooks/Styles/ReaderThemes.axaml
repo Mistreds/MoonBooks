@@ -24,4 +24,16 @@
         <SolidColorBrush x:Key="ReaderInkBrush" Color="#E6E4DE" />
         <SolidColorBrush x:Key="ReaderMutedBrush" Color="#9A9B96" />
     </ResourceDictionary>
+    <ResourceDictionary x:Key="ReaderThemeSage">
+        <SolidColorBrush x:Key="ReaderCanvasBrush" Color="#E2ECDF" />
+        <SolidColorBrush x:Key="ReaderPageBrush" Color="#F3F8EE" />
+        <SolidColorBrush x:Key="ReaderInkBrush" Color="#253A30" />
+        <SolidColorBrush x:Key="ReaderMutedBrush" Color="#566D61" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="ReaderThemeInk">
+        <SolidColorBrush x:Key="ReaderCanvasBrush" Color="#192331" />
+        <SolidColorBrush x:Key="ReaderPageBrush" Color="#222F40" />
+        <SolidColorBrush x:Key="ReaderInkBrush" Color="#D2DDEB" />
+        <SolidColorBrush x:Key="ReaderMutedBrush" Color="#9BAEC3" />
+    </ResourceDictionary>
 </ResourceDictionary>

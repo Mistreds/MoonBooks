@@ -7,154 +7,176 @@
              x:Name="Root"
              x:DataType="vm:LibraryViewModel"
              DragDrop.AllowDrop="True">
+    <UserControl.Resources>
+        <DataTemplate x:Key="BookTile" x:DataType="vm:BookCardViewModel">
+            <Button Margin="0,0,16,20" Padding="0" CornerRadius="6" Command="{Binding OpenCommand}"
+                    ToolTip.Tip="{Binding Title}">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Читать" Command="{Binding OpenCommand}" />
+                        <MenuItem Header="Категории…" Command="{Binding CategoriesCommand}" />
+                        <MenuItem Header="{Binding FavoriteAction}" Command="{Binding FavoriteCommand}" />
+                        <Separator />
+                        <MenuItem Header="Убрать из библиотеки…" Command="{Binding RemoveCommand}" />
+                        <MenuItem Header="Удалить вместе с файлом…" Classes="danger" Command="{Binding DeleteCommand}" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+                <StackPanel Width="148" Spacing="6">
+                    <views:CoverView />
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding Author}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="BookGrid">
+            <WrapPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+    </UserControl.Resources>
     <Grid>
         <ScrollViewer>
-            <StackPanel Margin="32,28,32,48" Spacing="28" SizeChanged="Host_OnSizeChanged">
-                <Grid ColumnDefinitions="*,280">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Библиотека" Classes="h1" />
+            <StackPanel Margin="24,22,18,40" Spacing="18" SizeChanged="Host_OnSizeChanged" IsVisible="{Binding !IsLibraryEmpty}">
+                <Grid ColumnDefinitions="*,200" ColumnSpacing="12">
+                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding SelectedShelf}" Classes="h1" FontSize="26" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Summary}" Classes="caption" />
                     </StackPanel>
-                    <TextBox Grid.Column="1" Classes="search" PlaceholderText="Поиск" Text="{Binding SearchText}" VerticalAlignment="Center" />
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <TextBox Classes="search" PlaceholderText="Книга, автор, серия" Text="{Binding SearchText}" />
+                        <Path Data="{StaticResource ReaderFind}" Width="16" Height="16" Margin="12,0,0,0"
+                              Stretch="Uniform" Stroke="{DynamicResource InkMutedBrush}" StrokeThickness="1.6"
+                              HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
+                    </Grid>
                 </Grid>
-
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Classes="primary" Content="Добавить файлы" Command="{Binding ImportFilesCommand}" />
-                    <Button Content="Добавить папку" Command="{Binding ImportFolderCommand}" />
-                    <Button Content="Полки" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.Shelves}" />
-                    <Button Content="Сетка" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.Grid}" />
-                    <Button Content="Список" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.List}" />
-                </StackPanel>
-                <TextBlock Text="{Binding Status}" Classes="caption" />
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                    <Button Classes="primary" Command="{Binding ImportFilesCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Path Data="{StaticResource IconPlus}" Fill="White" Width="14" Height="14" />
+                            <TextBlock Text="Добавить" Foreground="White" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Command="{Binding ImportFolderCommand}" ToolTip.Tip="Добавить папку" Padding="12,0">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Path Data="M2 5 H9 L11 8 H22 V20 H2 Z" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" Fill="{x:Null}" />
+                            <TextBlock Text="Папка" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                        <ToggleButton Classes="choice" ToolTip.Tip="Полки" AutomationProperties.Name="Полки" Padding="12,0"
+                                      IsChecked="{Binding IsShelves, Mode=OneWay}" Command="{Binding SetViewModeCommand}"
+                                      CommandParameter="{x:Static svc:LibraryViewMode.Shelves}">
+                            <Path Data="M3 3 V20 M8 3 V20 M13 4 L20 20" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.8"
+                                  Height="18" Width="18" Stretch="Uniform" />
+                        </ToggleButton>
+                        <ToggleButton Classes="choice" ToolTip.Tip="Сетка" AutomationProperties.Name="Сетка" Padding="12,0"
+                                      IsChecked="{Binding IsGrid, Mode=OneWay}" Command="{Binding SetViewModeCommand}"
+                                      CommandParameter="{x:Static svc:LibraryViewMode.Grid}">
+                            <Path Data="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.8"
+                                  Height="18" Width="18" Stretch="Uniform" />
+                        </ToggleButton>
+                        <ToggleButton Classes="choice" ToolTip.Tip="Список" AutomationProperties.Name="Список" Padding="12,0"
+                                      IsChecked="{Binding IsList, Mode=OneWay}" Command="{Binding SetViewModeCommand}"
+                                      CommandParameter="{x:Static svc:LibraryViewMode.List}">
+                            <Path Data="M3 5 H5 M3 12 H5 M3 19 H5 M9 5 H21 M9 12 H21 M9 19 H21" Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.8"
+                                  Height="18" Width="18" Stretch="Uniform" />
+                        </ToggleButton>
+                    </StackPanel>
+                </Grid>
+                <TextBlock Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="caption" />
 
                 <StackPanel Spacing="12" IsVisible="{Binding ShowContinue}">
                     <TextBlock Text="Продолжить чтение" Classes="h2" />
-                    <ItemsControl ItemsSource="{Binding ContinueReading}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="16" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:BookCardViewModel">
-                                <Button Command="{Binding OpenCommand}" Background="Transparent" Padding="0">
-                                    <StackPanel Spacing="8" Width="148">
-                                        <views:CoverView />
-                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" />
-                                        <TextBlock Text="{Binding ProgressLabel}" Classes="caption" />
-                                    </StackPanel>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding ContinueReading}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:BookCardViewModel">
+                                    <Button Margin="0,0,12,10" Padding="10" Background="{DynamicResource SurfaceBrush}" Command="{Binding OpenCommand}">
+                                        <Grid ColumnDefinitions="60,168" ColumnSpacing="14">
+                                            <Viewbox Width="60" Height="86"><views:CoverView /></Viewbox>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Author}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding ProgressLabel}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock Text="Библиотека" Classes="h2" IsVisible="{Binding !IsShelves}" />
                 </StackPanel>
-
-                <StackPanel Spacing="20" IsVisible="{Binding IsShelves}">
-                    <ItemsControl ItemsSource="{Binding ShelfRows}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ShelfRowViewModel">
-                                <StackPanel Spacing="12" Margin="0,0,0,8">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Text="{Binding Name}" Classes="h2" />
-                                        <Button Grid.Column="1" Content="Показать все" IsVisible="{Binding HasMore}"
-                                                Command="{Binding #Root.((vm:LibraryViewModel)DataContext).ShowAllCommand}"
-                                                CommandParameter="{Binding}" />
-                                    </Grid>
-                                    <ItemsControl ItemsSource="{Binding Books}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel Orientation="Horizontal" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:BookCardViewModel">
-                                                <Button Margin="0,0,22,8" Padding="0" Background="Transparent" Command="{Binding OpenCommand}">
-                                                    <Button.ContextMenu>
-                                                        <ContextMenu>
-                                                            <MenuItem Header="Категории…" Command="{Binding CategoriesCommand}" />
-                                                            <MenuItem Header="В избранное" Command="{Binding FavoriteCommand}" />
-                                                            <MenuItem Header="Удалить" Command="{Binding DeleteCommand}" />
-                                                        </ContextMenu>
-                                                    </Button.ContextMenu>
-                                                    <StackPanel Width="148" Spacing="8">
-                                                        <views:CoverView />
-                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding Author}" Classes="caption" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-
-                <ItemsControl ItemsSource="{Binding Books}" IsVisible="{Binding IsGrid}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                <ItemsControl ItemsSource="{Binding ShelfRows}" IsVisible="{Binding IsShelves}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ShelfRowViewModel">
+                            <StackPanel Spacing="12" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding Name}" Classes="h2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <Button Grid.Column="1" Content="Показать все" IsVisible="{Binding HasMore}"
+                                            Command="{Binding #Root.((vm:LibraryViewModel)DataContext).ShowAllCommand}"
+                                            CommandParameter="{Binding}" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding Books}" ItemsPanel="{StaticResource BookGrid}" ItemTemplate="{StaticResource BookTile}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding Books}" IsVisible="{Binding IsGrid}"
+                              ItemsPanel="{StaticResource BookGrid}" ItemTemplate="{StaticResource BookTile}" />
+                <ItemsControl ItemsSource="{Binding Books}" IsVisible="{Binding IsList}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:BookCardViewModel">
-                            <Button Margin="0,0,22,20" Padding="0" Background="Transparent" Command="{Binding OpenCommand}">
+                            <Button Command="{Binding OpenCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                    Background="{DynamicResource SurfaceBrush}" Padding="10" Margin="0,0,0,5">
                                 <Button.ContextMenu>
                                     <ContextMenu>
+                                        <MenuItem Header="Читать" Command="{Binding OpenCommand}" />
                                         <MenuItem Header="Категории…" Command="{Binding CategoriesCommand}" />
-                                        <MenuItem Header="В избранное" Command="{Binding FavoriteCommand}" />
-                                        <MenuItem Header="Удалить" Command="{Binding DeleteCommand}" />
+                                        <MenuItem Header="{Binding FavoriteAction}" Command="{Binding FavoriteCommand}" />
+                                        <Separator />
+                                        <MenuItem Header="Убрать из библиотеки…" Command="{Binding RemoveCommand}" />
+                                        <MenuItem Header="Удалить вместе с файлом…" Classes="danger" Command="{Binding DeleteCommand}" />
                                     </ContextMenu>
                                 </Button.ContextMenu>
-                                <StackPanel Width="148" Spacing="8">
-                                    <views:CoverView />
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Author}" Classes="caption" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="46,*,Auto,54" ColumnSpacing="14">
+                                    <Viewbox Width="46" Height="65"><views:CoverView /></Viewbox>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="5">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Author}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding ProgressLabel}" Classes="caption" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Format}" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                                </Grid>
                             </Button>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-
-                <ListBox ItemsSource="{Binding Books}" IsVisible="{Binding IsList}" Background="Transparent" BorderThickness="0">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:BookCardViewModel">
-                            <Grid ColumnDefinitions="54,*,120,70" Margin="0,6">
-                                <Border Width="42" Height="60" CornerRadius="6" Background="{Binding PlaceholderBrush}" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Author}" Classes="caption" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text="{Binding ProgressLabel}" VerticalAlignment="Center" Classes="caption" />
-                                <TextBlock Grid.Column="3" Text="{Binding Format}" VerticalAlignment="Center" />
-                                <Grid.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="Читать" Command="{Binding OpenCommand}" />
-                                        <MenuItem Header="Категории…" Command="{Binding CategoriesCommand}" />
-                                        <MenuItem Header="Удалить" Command="{Binding DeleteCommand}" />
-                                    </ContextMenu>
-                                </Grid.ContextMenu>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-
-                <StackPanel IsVisible="{Binding IsLibraryEmpty}" Spacing="12" HorizontalAlignment="Center" Margin="0,48">
-                    <TextBlock Text="Библиотека пуста" Classes="h2" HorizontalAlignment="Center" />
-                    <TextBlock Text="Добавьте FB2 или EPUB" Classes="caption" HorizontalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                        <Button Classes="primary" Content="Добавить файлы" Command="{Binding ImportFilesCommand}" />
-                        <Button Content="Добавить папку" Command="{Binding ImportFolderCommand}" />
-                    </StackPanel>
-                </StackPanel>
                 <StackPanel IsVisible="{Binding IsSearchMiss}" Spacing="6" HorizontalAlignment="Center" Margin="0,32">
-                    <TextBlock Text="Ничего не нашлось" Classes="h2" />
-                    <TextBlock Text="Измените запрос или полку" Classes="caption" />
+                    <TextBlock Text="Ничего не нашлось" Classes="h2" HorizontalAlignment="Center" />
+                    <TextBlock Text="Измените запрос или полку" Classes="caption" HorizontalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-
+        <StackPanel IsVisible="{Binding IsLibraryEmpty}" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20,0,20,36" Spacing="16">
+            <Grid Width="140" Height="114" HorizontalAlignment="Center">
+                <Ellipse Width="106" Height="106" Fill="{DynamicResource AccentSoftBrush}" />
+                <Path Data="{StaticResource ReaderMoon}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2.4"
+                      Width="32" Height="32" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0" />
+                <Path Data="M70 64 Q50 48 26 52 V85 Q50 82 70 95 Q90 82 114 85 V52 Q90 48 70 64 V95"
+                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="3" Fill="White" />
+                <Path Data="M98 26 V40 M91 33 H105 M41 31 V39 M37 35 H45" Stroke="#CE8B33" StrokeThickness="2.5" />
+            </Grid>
+            <TextBlock Text="Добавьте первую книгу" Classes="h1" FontSize="26" HorizontalAlignment="Center" />
+            <TextBlock Text="Перетащите сюда FB2, FB2.ZIP, EPUB или TXT" Foreground="{DynamicResource InkMutedBrush}"
+                       TextAlignment="Center" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,6">
+                <Button Classes="primary" Content="Добавить файлы" Command="{Binding ImportFilesCommand}" />
+                <Button Content="Добавить папку" Command="{Binding ImportFolderCommand}" />
+            </StackPanel>
+            <TextBlock Text="{Binding Status}" Classes="caption" HorizontalAlignment="Center" />
+        </StackPanel>
         <Border IsVisible="{Binding IsDropTarget}" Background="{DynamicResource SurfaceBrush}" Opacity="0.94" IsHitTestVisible="False">
             <TextBlock Text="Отпустите, чтобы добавить" Classes="h2" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>

@@ -28,7 +28,7 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
     private readonly string _folderId;
     private readonly string _tokenDirectory;
     private DriveService? _service;
-    private Dictionary<string, string> _idsByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _idsByPath = new(StringComparer.OrdinalIgnoreCase);
 
     public GoogleDriveSyncProvider(string? clientId, string? clientSecret, string? folderId, string tokenDirectory)
     {
@@ -53,25 +53,31 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
         var parent = await ResolveFolderAsync(service, folder, ct);
         var request = service.Files.List();
         request.Q = $"'{parent}' in parents and trashed = false";
-        request.Fields = "files(id, name, size, modifiedTime, md5Checksum)";
+        request.Fields = "nextPageToken, files(id, name, size, modifiedTime, md5Checksum)";
         request.PageSize = 200;
-        var response = await request.ExecuteAsync(ct);
-        var files = response.Files ?? [];
-        foreach (var file in files)
-            _idsByName[file.Name] = file.Id;
-        return files.Select(file => new RemoteEntry(
-            file.Name,
-            file.Size ?? 0,
-            file.ModifiedTimeDateTimeOffset?.UtcDateTime,
-            file.Md5Checksum)).ToList();
+        var entries = new List<RemoteEntry>();
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        do
+        {
+            var response = await request.ExecuteAsync(ct);
+            foreach (var file in response.Files ?? [])
+            {
+                var path = folder.Trim('/') + "/" + file.Name;
+                if (!paths.Add(path))
+                    throw new IOException($"На Google Drive несколько файлов «{path}». Уточните их имена.");
+                _idsByPath[path] = file.Id;
+                entries.Add(new RemoteEntry(path, file.Size ?? 0, file.ModifiedTimeDateTimeOffset?.UtcDateTime, file.Md5Checksum));
+            }
+            request.PageToken = response.NextPageToken;
+        }
+        while (!string.IsNullOrEmpty(request.PageToken));
+        return entries;
     }
 
     public async Task<RemoteEntry?> GetAsync(string path, CancellationToken ct)
     {
-        var name = Path.GetFileName(path);
         var entries = await ListAsync(Path.GetDirectoryName(path)?.Replace('\\', '/') ?? string.Empty, ct);
-        return entries.FirstOrDefault(entry => string.Equals(entry.Path, name, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase));
+        return entries.FirstOrDefault(entry => string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task DownloadAsync(string path, Stream target, CancellationToken ct)
@@ -90,7 +96,7 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
         var parent = await ResolveFolderAsync(service, Path.GetDirectoryName(path)?.Replace('\\', '/') ?? string.Empty, ct);
         if (source.CanSeek)
             source.Position = 0;
-        if (_idsByName.TryGetValue(name, out var existing))
+        if (_idsByPath.TryGetValue(path, out var existing))
         {
             var update = service.Files.Update(new DriveFile(), existing, source, "application/octet-stream");
             var updated = await update.UploadAsync(ct);
@@ -106,7 +112,7 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
         if (created.Status == UploadStatus.Failed)
             throw new IOException(created.Exception?.Message ?? "Не удалось отправить файл Google Drive.");
         if (create.ResponseBody?.Id is string id)
-            _idsByName[name] = id;
+            _idsByPath[path] = id;
     }
 
     public async Task EnsureFolderAsync(string folder, CancellationToken ct)
@@ -150,12 +156,6 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
         var current = _folderId;
         foreach (var segment in folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment is ".Moon+" or ".MoonBooks" or "Cache")
-            {
-                current = await FindOrCreateChildAsync(service, current, segment, create || true, ct);
-                continue;
-            }
-
             current = await FindOrCreateChildAsync(service, current, segment, create, ct);
         }
 
@@ -185,10 +185,10 @@ public sealed class GoogleDriveSyncProvider : ISyncProvider
     private async Task<string> RequireIdAsync(DriveService service, string path, CancellationToken ct)
     {
         var name = Path.GetFileName(path);
-        if (_idsByName.TryGetValue(name, out var id))
+        if (_idsByPath.TryGetValue(path, out var id))
             return id;
         await ListAsync(Path.GetDirectoryName(path)?.Replace('\\', '/') ?? string.Empty, ct);
-        if (_idsByName.TryGetValue(name, out id))
+        if (_idsByPath.TryGetValue(path, out id))
             return id;
         throw new FileNotFoundException("Файл не найден на Google Drive.", name);
     }

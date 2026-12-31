@@ -6,6 +6,8 @@ using MoonBooks.Core.Parsing;
 using MoonBooks.Core.Reading;
 using MoonBooks.Core.Sync;
 using MoonBooks.Data;
+using MoonBooks.Fb2Parser;
+using MoonBooks.Core.IO;
 using MoonBooks.Services;
 
 namespace MoonBooks.Tests;
@@ -149,6 +151,142 @@ public class SyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Reconnect_preserves_a_newer_remote_position_until_the_user_decides()
+    {
+        var (engine, provider, db) = await CreateAsync(4_000, 15, 7);
+        provider.Offline = true;
+        await engine.RunAsync(default);
+        provider.Offline = false;
+        const string key = "Books/.Moon+/Cache/Tale.fb2.po";
+        const string remote = "64000*0@0#80:80%";
+        provider.Files[key] = Encoding.UTF8.GetBytes(remote);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var result = await engine.RunAsync(default);
+            Assert.Single(result.Prompts);
+            Assert.Equal(remote, Encoding.UTF8.GetString(provider.Files[key]));
+            Assert.Equal(7, (await db.ReadingStates.AsNoTracking().SingleAsync()).CharOffset);
+            Assert.Empty(await db.SyncQueue.ToListAsync());
+            if (attempt == 1)
+                await engine.ApplyRemoteAsync(result.Prompts.Single(), default);
+        }
+        Assert.Equal(80, (await db.ReadingStates.AsNoTracking().SingleAsync()).CharOffset);
+    }
+
+    [Theory]
+    [InlineData("bad position")]
+    [InlineData("2000*0@0#4:NaN%")]
+    [InlineData("2000*0@0#4:105%")]
+    [InlineData("2000*0@0#-1:5%")]
+    public async Task Corrupt_remote_position_is_not_overwritten_by_queue(string value)
+    {
+        var (engine, provider, db) = await CreateAsync(4000, 15, 7);
+        provider.Offline = true;
+        await engine.RunAsync(default);
+        provider.Offline = false;
+        const string key = "Books/.Moon+/Cache/Tale.fb2.po";
+        provider.Files[key] = Encoding.UTF8.GetBytes(value);
+        await engine.RunAsync(default);
+        Assert.Equal(value, Encoding.UTF8.GetString(provider.Files[key]));
+        Assert.Single(await db.SyncQueue.ToListAsync());
+        Assert.Equal(7, (await db.ReadingStates.AsNoTracking().SingleAsync()).CharOffset);
+    }
+
+    [Fact]
+    public async Task Retry_checks_remote_even_when_folder_listing_omits_the_newer_position()
+    {
+        var (engine, provider, db) = await CreateAsync(4000, 15, 7);
+        provider.Offline = true;
+        await engine.RunAsync(default);
+        provider.Offline = false;
+        provider.OmitPositions = true;
+        const string key = "Books/.Moon+/Cache/Tale.fb2.po";
+        const string newer = "5000*0@0#20:20%";
+        provider.Files[key] = Encoding.UTF8.GetBytes(newer);
+        var result = await engine.RunAsync(default);
+        Assert.Empty(result.Prompts);
+        Assert.Empty(await db.SyncQueue.ToListAsync());
+        Assert.Equal(newer, Encoding.UTF8.GetString(provider.Files[key]));
+        Assert.Equal(20, (await db.ReadingStates.AsNoTracking().SingleAsync()).CharOffset);
+    }
+
+    [Fact]
+    public async Task Meta_merge_preserves_newer_reader_preferences_and_local_notes()
+    {
+        var settings = new SettingsService(Path.Combine(_root, "prefs.json"), Path.Combine(_root, "library"));
+        await settings.UpdateAsync(s =>
+        {
+            s.SyncProvider = SyncProviderKind.WebDav;
+            s.Reader.Theme = ReaderThemeKind.Sage;
+            s.ReaderUpdatedAtUtc = 300;
+            s.Notes.Add(new LocalNote { BookId = 1, Quote = "локальная цитата" });
+        });
+        var (engine, provider, _) = await CreateAsync(4000, 15, 7, settings);
+        const string path = "Books/.MoonBooks/moonbooks.json";
+        foreach (var stamp in new long[] { 200, 400 })
+        {
+            var remote = new MoonBooksSyncDocument
+            {
+                Reader = new ReaderSettings { Theme = ReaderThemeKind.Black },
+                ReaderUpdatedAtUtc = stamp
+            };
+            provider.Files[path] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(remote, SettingsService.JsonOptions);
+            await engine.RunAsync(default);
+            Assert.Equal(stamp == 200 ? ReaderThemeKind.Sage : ReaderThemeKind.Black, settings.Current.Reader.Theme);
+            Assert.Equal(Math.Max(300, stamp), settings.Current.ReaderUpdatedAtUtc);
+            Assert.Single(settings.Current.Notes);
+            Assert.DoesNotContain("\"notes\"", Encoding.UTF8.GetString(provider.Files[path]));
+        }
+    }
+
+    [Theory]
+    [InlineData(ConflictResolution.Skip, "Другая книга")]
+    [InlineData(null, "Тестовый роман")]
+    [InlineData(ConflictResolution.KeepBoth, "Второе издание")]
+    [InlineData(ConflictResolution.Replace, "Заменённая книга")]
+    [InlineData(ConflictResolution.Skip, "Обрыв", true)]
+    public async Task Sync_stages_books_and_handles_conflicts_before_replacing(
+        ConflictResolution? choice, string otherTitle, bool interrupt = false)
+    {
+        var paths = new AppPaths(_root, Path.Combine(_root, "books"));
+        var settings = new SettingsService(paths);
+        await settings.UpdateAsync(s => { s.SyncMode = SyncMode.StatusAndBooks; s.SyncProvider = SyncProviderKind.WebDav; });
+        var factory = new TestDbFactory(new DbContextOptionsBuilder<BookDbContext>().UseSqlite($"Data Source={paths.DatabasePath}").Options);
+        await using var db = factory.CreateDbContext();
+        await db.Database.MigrateAsync();
+        IBookParser[] parsers = [new Fb2BookParser()];
+        var import = new BookImportService(parsers, settings, factory, new CoverCache(paths), new CategoryService(factory));
+        var provider = new MemoryProvider { InterruptDownload = interrupt };
+        var dialogs = new TestDialogs { ConflictChoice = choice };
+        var engine = new SyncEngine(settings, factory, new FixedFactory(provider), new MoonPlusPositionMapper(), parsers, import, dialogs);
+        var path = Path.Combine(paths.DefaultLibraryPath, "Same.fb2");
+        var source = ParserAndImportTests.SampleFb2("utf-8");
+        var changed = source.Replace("Тестовая книга", otherTitle);
+        if (choice is null)
+            Assert.Equal(Encoding.UTF8.GetByteCount(source), Encoding.UTF8.GetByteCount(changed));
+        await File.WriteAllTextAsync(path, source);
+        var id = (await import.ImportAsync([path], null, default)).Items.Single().BookId;
+        provider.Files["Books/Same.fb2"] = Encoding.UTF8.GetBytes(changed);
+        if (interrupt)
+            await Assert.ThrowsAsync<IOException>(() => engine.RunAsync(default));
+        else
+            await engine.RunAsync(default);
+
+        Assert.Equal(interrupt ? 0 : 1, dialogs.Conflicts);
+        var replaced = choice == ConflictResolution.Replace;
+        var book = await db.Books.SingleAsync(b => b.Id == id);
+        Assert.Equal(replaced ? changed : source, await File.ReadAllTextAsync(path));
+        Assert.Equal(replaced ? otherTitle : "Тестовая книга", book.Title);
+        Assert.Equal(await FileHashing.Sha256FileAsync(path, default), book.FileHash);
+        Assert.Equal(new FileInfo(path).Length, book.FileSize);
+        var keepBoth = choice == ConflictResolution.KeepBoth;
+        Assert.Equal(keepBoth ? 2 : 1, Directory.GetFiles(paths.DefaultLibraryPath).Length);
+        if (keepBoth)
+            Assert.Equal(changed, await File.ReadAllTextAsync(Path.Combine(paths.DefaultLibraryPath, "Same (2).fb2")));
+        Assert.False(File.Exists(provider.DownloadDestination));
+    }
+
+    [Fact]
     public async Task Google_provider_without_client_id_is_not_configured()
     {
         var provider = new GoogleDriveSyncProvider(null, null, null, Path.Combine(_root, "tokens"));
@@ -156,7 +294,7 @@ public class SyncEngineTests : IDisposable
         Assert.Contains("не настроен", error.Message);
     }
 
-    private async Task<(SyncEngine Engine, MemoryProvider Provider, BookDbContext Db)> CreateAsync(long localStamp, double localPercent, int localOffset)
+    private async Task<(SyncEngine Engine, MemoryProvider Provider, BookDbContext Db)> CreateAsync(long localStamp, double localPercent, int localOffset, SettingsService? preferences = null)
     {
         var library = Path.Combine(_root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(library);
@@ -185,7 +323,7 @@ public class SyncEngineTests : IDisposable
         db.Books.Add(book);
         await db.SaveChangesAsync();
 
-        var settings = new SettingsService(Path.Combine(_root, Guid.NewGuid().ToString("N") + ".json"), library);
+        var settings = preferences ?? new SettingsService(Path.Combine(_root, Guid.NewGuid().ToString("N") + ".json"), library);
         await settings.UpdateAsync(value =>
         {
             value.SyncProvider = SyncProviderKind.WebDav;
@@ -210,7 +348,7 @@ public class SyncEngineTests : IDisposable
         }
     }
 
-    private sealed class FixedFactory(MemoryProvider provider) : ISyncProviderFactory
+    internal sealed class FixedFactory(MemoryProvider provider) : ISyncProviderFactory
     {
         public ISyncProvider Create(AppSettings settings) => provider;
     }
@@ -233,13 +371,18 @@ public class SyncEngineTests : IDisposable
         public Task<BookDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) => Task.FromResult(CreateDbContext());
     }
 
-    private sealed class MemoryProvider : ISyncProvider
+    internal sealed class MemoryProvider : ISyncProvider
     {
+        public bool InterruptDownload { get; set; }
+        public string? DownloadDestination { get; private set; }
         public Dictionary<string, byte[]> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool Offline { get; set; }
+        public bool OmitPositions { get; set; }
+        public int Connections { get; private set; }
 
         public Task TestConnectionAsync(CancellationToken ct)
         {
+            Connections++;
             if (Offline)
                 throw new IOException("offline");
             return Task.CompletedTask;
@@ -252,6 +395,7 @@ public class SyncEngineTests : IDisposable
             var prefix = folder.Trim('/') + "/";
             IReadOnlyList<RemoteEntry> list = Files
                 .Where(pair => pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Where(pair => !OmitPositions || !pair.Key.EndsWith(".po", StringComparison.OrdinalIgnoreCase))
                 .Select(pair => new RemoteEntry(pair.Key, pair.Value.Length, DateTime.UtcNow, "etag"))
                 .ToList();
             return Task.FromResult(list);
@@ -270,6 +414,13 @@ public class SyncEngineTests : IDisposable
         {
             if (!Files.TryGetValue(path, out var bytes))
                 throw new FileNotFoundException(path);
+            if (target is FileStream file)
+                DownloadDestination = file.Name;
+            if (InterruptDownload)
+            {
+                target.Write(bytes.AsSpan(0, bytes.Length / 2));
+                throw new IOException("Connection interrupted");
+            }
             target.Write(bytes);
             return Task.CompletedTask;
         }

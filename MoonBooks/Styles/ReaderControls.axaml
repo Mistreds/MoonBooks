@@ -1,0 +1,110 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style Selector="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+        <Setter Property="SelectionBrush" Value="#8065B6A1" />
+    </Style>
+    <Style Selector="TextBlock.muted">
+        <Setter Property="Foreground" Value="{DynamicResource ReaderMutedBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button">
+        <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="Button.primary">
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#2087AD9E" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button.stepper Path">
+        <Setter Property="Fill" Value="{DynamicResource ReaderInkBrush}" />
+    </Style>
+    <Style Selector="Button Path.line">
+        <Setter Property="Fill" Value="Transparent" />
+        <Setter Property="Stroke" Value="{DynamicResource ReaderInkBrush}" />
+        <Setter Property="StrokeThickness" Value="1.7" />
+        <Setter Property="StrokeLineCap" Value="Round" />
+        <Setter Property="StrokeJoin" Value="Round" />
+        <Setter Property="Width" Value="19" />
+        <Setter Property="Height" Value="19" />
+        <Setter Property="Margin" Value="2" />
+    </Style>
+    <Style Selector="Border.bar">
+        <Setter Property="Background" Value="#203539" />
+        <Setter Property="ZIndex" Value="4" />
+    </Style>
+    <Style Selector="Border.bar TextBlock">
+        <Setter Property="Foreground" Value="#F3F8F6" />
+    </Style>
+    <Style Selector="Border.bar Button">
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="Border.bar Button Path.line">
+        <Setter Property="Stroke" Value="#E8F4F2" />
+    </Style>
+    <Style Selector="Border.bar Button:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#20FFFFFF" />
+    </Style>
+    <Style Selector="Border.bar Button:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="#30FFFFFF" />
+    </Style>
+    <Style Selector="Border.bar Button.tool">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Height" Value="56" />
+    </Style>
+    <Style Selector="Border.bar Button.tool TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.bar Button.active Path.line">
+        <Setter Property="Stroke" Value="#84E4C8" />
+    </Style>
+    <Style Selector="Border.bar Button.active TextBlock">
+        <Setter Property="Foreground" Value="#84E4C8" />
+    </Style>
+    <Style Selector="Border.bar Button.bookmarked Path.line">
+        <Setter Property="Fill" Value="#FFCF78" />
+        <Setter Property="Stroke" Value="#FFCF78" />
+    </Style>
+    <Style Selector="Button.swatch">
+        <Setter Property="Height" Value="42" />
+        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="BorderBrush" Value="#24879492" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Margin" Value="3" />
+    </Style>
+    <Style Selector="Button.swatch.active /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="#0FAA8A" />
+        <Setter Property="BorderThickness" Value="3" />
+    </Style>
+    <Style Selector="Button.swatch:pointerover /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="#52AE9A" />
+    </Style>
+    <Style Selector="Button.nav.current /template/ ContentPresenter">
+        <Setter Property="Background" Value="#278AC8B4" />
+    </Style>
+    <Style Selector="CheckBox, RadioButton, ToggleButton.choice">
+        <Setter Property="Foreground" Value="{DynamicResource ReaderInkBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.choice:checked">
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Slider">
+        <Setter Property="Foreground" Value="#12AC90" />
+    </Style>
+</Styles>

@@ -11,13 +11,19 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceInclude Source="avares://MoonBooks/Styles/Tokens.axaml" />
+                <ResourceInclude Source="avares://MoonBooks/Styles/Icons.axaml" />
                 <ResourceInclude Source="avares://MoonBooks/Styles/ReaderThemes.axaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="#10796D" />
+                <ColorPaletteResources x:Key="Dark" Accent="#79DCC1" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
         <StyleInclude Source="avares://MoonBooks/Styles/Controls.axaml" />
     </Application.Styles>
 </Application>

@@ -43,7 +43,7 @@ public sealed class SyncService : ISyncService
             foreach (var prompt in result.Prompts)
             {
                 var go = await _dialogs.ShowRemoteProgressAsync(
-                    $"На другом устройстве вы на {prompt.RemotePercent:0}%, перейти?");
+                    $"«{prompt.Title}» на этом устройстве прочитана на {prompt.LocalPercent:0.#} %. Перейти к позиции {prompt.RemotePercent:0.#} % с другого устройства?");
                 if (go)
                     await _engine.ApplyRemoteAsync(prompt, ct);
             }

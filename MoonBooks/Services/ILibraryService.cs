@@ -32,4 +32,5 @@ public interface ILibraryService
     Task<Book?> GetBookAsync(long id, CancellationToken ct);
     Task DeleteBookAsync(long id, bool deleteFile, CancellationToken ct);
     Task SavePositionAsync(long bookId, int chapterIndex, int charOffset, double percent, CancellationToken ct);
+    Task UpdateContentStatsAsync(long bookId, int chapterCount, int totalChars, CancellationToken ct);
 }

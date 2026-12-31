@@ -2,111 +2,392 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MoonBooks.ViewModels"
              xmlns:views="using:MoonBooks.Views"
-             xmlns:core="using:MoonBooks.Core.Content"
+             xmlns:read="using:MoonBooks.Reading"
              xmlns:svc="using:MoonBooks.Services"
-             x:Class="MoonBooks.Views.ReaderView"
-             x:Name="Root"
-             x:DataType="vm:ReaderViewModel"
-             Background="{DynamicResource ReaderCanvasBrush}"
+             x:Class="MoonBooks.Views.ReaderView" x:Name="Root"
+             x:DataType="vm:ReaderViewModel" Background="{DynamicResource ReaderCanvasBrush}"
              Focusable="True">
-    <Grid x:Name="Surface" SizeChanged="Host_OnSizeChanged"
-          PointerMoved="Surface_OnPointerMoved"
-          PointerPressed="Surface_OnPointerPressed"
-          PointerWheelChanged="Surface_OnWheel">
-        <ScrollViewer IsVisible="{Binding ScrollMode}" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel MaxWidth="760" Margin="32,72" Spacing="16">
-                <TextBlock Text="{Binding ChapterTitle}" FontSize="28" HorizontalAlignment="Center" Foreground="{DynamicResource ReaderInkBrush}" />
-                <ItemsControl ItemsSource="{Binding Content.Chapters}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="core:ChapterContent">
-                            <TextBlock Text="{Binding PlainText}" TextWrapping="Wrap" Foreground="{DynamicResource ReaderInkBrush}" FontSize="18" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-        </ScrollViewer>
-
-        <Grid x:Name="PageHost" IsVisible="{Binding !ScrollMode}" ColumnDefinitions="*,*" Margin="24,64,24,64">
-            <views:PagePresenter x:Name="LeftPage" Grid.Column="0"
-                                 Slice="{Binding LeftPage}"
-                                 ReaderSettings="{Binding Settings}"
-                                 Foreground="{DynamicResource ReaderInkBrush}"
-                                 FootnoteInvoked="Page_OnFootnote" />
-            <views:PagePresenter Grid.Column="1" IsVisible="{Binding Spread}"
-                                 Slice="{Binding RightPage}"
-                                 ReaderSettings="{Binding Settings}"
-                                 FootnoteInvoked="Page_OnFootnote" />
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MoonBooks/Styles/ReaderControls.axaml" />
+    </UserControl.Styles>
+    <ThemeVariantScope x:Name="ThemeScope">
+    <Grid x:Name="Surface" SizeChanged="Host_OnSizeChanged" PointerMoved="Surface_OnPointerMoved">
+        <Grid x:Name="ReadingSurface" Background="Transparent">
+            <ScrollViewer x:Name="ScrollHost" IsVisible="{Binding ScrollMode}" Margin="{Binding PageMargin}"
+                          HorizontalScrollBarVisibility="Disabled" ScrollChanged="Scroll_OnChanged">
+                <SelectableTextBlock x:Name="FlowText" TextWrapping="Wrap" MaxWidth="760" Margin="4,0,12,0"
+                                     FontSize="{Binding FontSize}" Foreground="{DynamicResource ReaderInkBrush}" />
+            </ScrollViewer>
+            <Grid x:Name="PageStage" IsVisible="{Binding !ScrollMode}" ClipToBounds="True">
+                <Border Width="1" Background="{DynamicResource ReaderMutedBrush}" Opacity="0.22"
+                        IsVisible="{Binding Spread}" HorizontalAlignment="Center" Margin="0,68,0,94" />
+                <Grid x:Name="PageHost" ColumnDefinitions="*,*" Margin="{Binding PageMargin}" ColumnSpacing="{Binding SpreadGap}">
+                    <views:PagePresenter x:Name="LeftPage" Slice="{Binding LeftPage}" ReaderSettings="{Binding Settings}"
+                                         Images="{Binding PageImages}" Marks="{Binding Marks}" FootnoteInvoked="Page_OnFootnote" />
+                    <views:PagePresenter Grid.Column="1" IsVisible="{Binding Spread}" Slice="{Binding RightPage}"
+                                         ReaderSettings="{Binding Settings}" Images="{Binding PageImages}" Marks="{Binding Marks}"
+                                         FootnoteInvoked="Page_OnFootnote" />
+                </Grid>
+                <Image x:Name="SlideGhost" Margin="{Binding PageMargin}" Stretch="Fill"
+                       IsVisible="False" IsHitTestVisible="False" ZIndex="2" />
+            </Grid>
+            <Grid IsVisible="{Binding !BarsVisible}" IsHitTestVisible="False" Margin="32,18,32,18" RowDefinitions="Auto,*,Auto">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Classes="muted" Text="{Binding ChapterTitle}" />
+                    <TextBlock Grid.Column="1" Classes="muted" Text="{Binding ChapterLabel}" />
+                </Grid>
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto,*">
+                    <TextBlock Classes="muted" x:Name="ClockLabel" />
+                    <TextBlock Grid.Column="1" Classes="muted" Text="{Binding PageStatusText}" />
+                    <TextBlock Grid.Column="2" Classes="muted" Text="{Binding Percentage}" HorizontalAlignment="Right" />
+                </Grid>
+            </Grid>
+            <Grid x:Name="RulerLayer" IsHitTestVisible="False" ClipToBounds="True" IsVisible="{Binding ShowRuler}">
+                <Border x:Name="RulerTop" Background="#66071013" VerticalAlignment="Top" IsVisible="False" />
+                <Border x:Name="RulerBand" Background="#3381BEAB" VerticalAlignment="Top" />
+                <Border x:Name="RulerBottom" Background="#66071013" VerticalAlignment="Bottom" IsVisible="False" />
+            </Grid>
+            <Border IsHitTestVisible="False" Background="#FF9D33" Opacity="{Binding WarmthOpacity}" />
+            <Border IsHitTestVisible="False" Background="Black" Opacity="{Binding DimOpacity}" />
+            <Border Background="#2444AA91" Width="{Binding TapZonePixels}" HorizontalAlignment="Left"
+                    IsVisible="{Binding IsSettingsOpen}" IsHitTestVisible="False" />
+            <Border Background="#2444AA91" Width="{Binding TapZonePixels}" HorizontalAlignment="Right"
+                    IsVisible="{Binding IsSettingsOpen}" IsHitTestVisible="False" />
         </Grid>
-
-        <Border IsVisible="{Binding BarsVisible}" VerticalAlignment="Top" Height="56"
-                Background="{DynamicResource ReaderPageBrush}">
-            <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,0">
-                <Button Classes="icon" Content="←" Click="Back_OnClick" />
-                <TextBlock Grid.Column="1" Text="{Binding Title}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                    <Button Classes="icon" Content="☰">
-                        <Button.Flyout>
-                            <Flyout>
-                                <ScrollViewer MaxHeight="360" MinWidth="240">
-                                    <ItemsControl ItemsSource="{Binding Toc}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="core:TocEntry">
-                                                <Button Classes="nav" Content="{Binding Title}"
-                                                        Command="{Binding #Root.((vm:ReaderViewModel)DataContext).SelectTocCommand}"
-                                                        CommandParameter="{Binding}" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </Flyout>
-                        </Button.Flyout>
+        <Border Classes="bar" x:Name="TopBar" IsVisible="{Binding BarsVisible}" VerticalAlignment="Top"
+                Height="58" Padding="10,0" PointerPressed="Bar_OnPointerPressed">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Button Classes="icon" ToolTip.Tip="Вернуться в библиотеку" Click="Back_OnClick">
+                    <Path Classes="line" Data="{StaticResource ReaderBack}" />
+                </Button>
+                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ChapterTitle}" FontSize="12" Opacity="0.74" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Classes="icon" ToolTip.Tip="Аудиокнига по ролям (Ctrl+Shift+R)" Click="Narration_OnClick">
+                        <Path Classes="line" Data="{StaticResource ReaderHeadphones}" />
                     </Button>
-                    <Button Classes="icon" Content="aA">
-                        <Button.Flyout>
-                            <Flyout>
-                                <StackPanel Spacing="8" MinWidth="220" Margin="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button Content="A−" Command="{Binding DecreaseFontCommand}" />
-                                        <Button Content="A+" Command="{Binding IncreaseFontCommand}" />
-                                    </StackPanel>
-                                    <Button Content="Интервал" Command="{Binding CycleSpacingCommand}" />
-                                    <Button Content="Выравнивание" Command="{Binding CycleAlignmentCommand}" />
-                                    <Button Content="Переносы" Command="{Binding ToggleHyphenationCommand}" />
-                                    <Button Content="Бионика" Command="{Binding ToggleBionicCommand}" />
-                                    <Button Content="Анимация" Command="{Binding ToggleAnimationCommand}" />
-                                    <Button Content="Прокрутка" Command="{Binding ToggleScrollCommand}" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <Button Content="Белая" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.White}" />
-                                        <Button Content="Сепия" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Sepia}" />
-                                        <Button Content="Серая" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Gray}" />
-                                        <Button Content="Ночь" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Black}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Flyout>
-                        </Button.Flyout>
+                    <Button Classes="icon" Classes.active="{Binding Speaking}" IsVisible="{Binding SupportsSpeech}"
+                            ToolTip.Tip="Чтение вслух (Ctrl+R)" Click="Speech_OnClick">
+                        <Path Classes="line" Data="{StaticResource ReaderSound}" />
                     </Button>
-                    <Button Classes="icon" Content="♡" Command="{Binding ToggleBookmarkCommand}" />
+                    <Button Classes="icon" ToolTip.Tip="Найти в книге (Ctrl+F)" Tag="Search" Click="Panel_OnClick">
+                        <Path Classes="line" Data="{StaticResource ReaderFind}" />
+                    </Button>
+                    <Button Classes="icon" Classes.bookmarked="{Binding IsBookmarked}" ToolTip.Tip="Добавить или снять закладку (Ctrl+D)"
+                            Command="{Binding ToggleBookmarkCommand}">
+                        <Path Classes="line" Data="{StaticResource ReaderBookmark}" />
+                    </Button>
+                    <Button Classes="icon" ToolTip.Tip="На весь экран (F11)" Click="Fullscreen_OnClick">
+                        <Path Classes="line" Data="{StaticResource ReaderExpand}" />
+                    </Button>
+                    <Border Background="#40FFFFFF" Width="1" Height="20" Margin="8,0" />
+                    <Button Classes="chrome" ToolTip.Tip="Свернуть" Tag="Minimize" Click="Window_OnClick">
+                        <Path Data="{StaticResource IconMinimize}" />
+                    </Button>
+                    <Button Classes="chrome" ToolTip.Tip="Развернуть или восстановить" Tag="Maximize" Click="Window_OnClick">
+                        <Path Data="{StaticResource IconMaximize}" />
+                    </Button>
+                    <Button Classes="chrome close" ToolTip.Tip="Закрыть" Tag="Close" Click="Window_OnClick">
+                        <Path Data="{StaticResource IconClose}" />
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
-
-        <Border IsVisible="{Binding BarsVisible}" VerticalAlignment="Bottom" Padding="24,10"
-                Background="{DynamicResource ReaderPageBrush}">
-            <Grid ColumnDefinitions="220,*,72" ColumnSpacing="12">
-                <TextBlock Text="{Binding ChapterTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Percent}" />
-                <TextBlock Grid.Column="2" Text="{Binding Percent, StringFormat={}{0:0}%}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+        <Border Classes="bar" x:Name="BottomBar" IsVisible="{Binding BarsVisible}" VerticalAlignment="Bottom"
+                Padding="14,0,14,4">
+            <Grid RowDefinitions="40,56">
+                <Grid ColumnDefinitions="Auto,*,Auto,62,Auto" ColumnSpacing="8">
+                    <Button Classes="icon" IsEnabled="{Binding CanGoBack}" Click="PreviousChapter_OnClick" ToolTip.Tip="Предыдущая глава">
+                        <Path Classes="line" Width="14" Height="14" Data="{StaticResource ReaderPrev}" />
+                    </Button>
+                    <Slider x:Name="SeekSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=TwoWay}"
+                            Background="#658185" Foreground="#79DCC1" ToolTip.Tip="Перейти к позиции в книге" />
+                    <Button Grid.Column="2" Classes="icon" IsEnabled="{Binding CanGoForward}" Click="NextChapter_OnClick" ToolTip.Tip="Следующая глава">
+                        <Path Classes="line" Width="14" Height="14" Data="{StaticResource ReaderNext}" />
+                    </Button>
+                    <TextBlock Grid.Column="3" Text="{Binding Percentage}" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="4" Text="{Binding PageStatusText}" Opacity="0.8" FontSize="12" VerticalAlignment="Center" Margin="2,0,12,0" />
+                </Grid>
+                <UniformGrid Grid.Row="1" Rows="1" Columns="8">
+                    <Button Classes="tool" Tag="Contents" Click="Panel_OnClick">
+                        <StackPanel Spacing="4"><Path Classes="line" Data="{StaticResource ReaderList}" /><TextBlock Text="Оглавление" /></StackPanel>
+                    </Button>
+                    <Button Classes="tool" Tag="Bookmarks" Click="Panel_OnClick">
+                        <StackPanel Spacing="4"><Path Classes="line" Data="{StaticResource ReaderBookmark}" /><TextBlock Text="Закладки" /></StackPanel>
+                    </Button>
+                    <Button Classes="tool" Tag="Notes" Click="Panel_OnClick">
+                        <StackPanel Spacing="4"><Path Classes="line" Data="{StaticResource ReaderNotes}" /><TextBlock Text="Заметки" /></StackPanel>
+                    </Button>
+                    <Button Classes="tool" Tag="Appearance" Click="Panel_OnClick">
+                        <StackPanel Spacing="4"><TextBlock Text="Aa" FontSize="21" FontWeight="SemiBold" Height="23" /><TextBlock Text="Шрифт" /></StackPanel>
+                    </Button>
+                    <Button Classes="tool" Classes.active="{Binding IsNight}" Click="Night_OnClick">
+                        <StackPanel Spacing="4">
+                            <Path Classes="line" Data="{StaticResource ReaderMoon}" IsVisible="{Binding !IsNight}" />
+                            <Path Classes="line" Data="{StaticResource ReaderSun}" IsVisible="{Binding IsNight}" />
+                            <TextBlock Text="{Binding ThemeAction}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool" Classes.active="{Binding ScrollMode}" Click="ScrollMode_OnClick">
+                        <StackPanel Spacing="4">
+                            <Path Classes="line" Data="{StaticResource ReaderScroll}" IsVisible="{Binding !ScrollMode}" />
+                            <Path Classes="line" Data="{StaticResource ReaderPages}" IsVisible="{Binding ScrollMode}" />
+                            <TextBlock Text="{Binding ViewAction}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool" Classes.active="{Binding AutoScrolling}" Click="Auto_OnClick">
+                        <StackPanel Spacing="4">
+                            <Path Classes="line" Data="{StaticResource ReaderPlay}" IsVisible="{Binding !AutoScrolling}" />
+                            <Path Classes="line" Data="{StaticResource ReaderPause}" IsVisible="{Binding AutoScrolling}" />
+                            <TextBlock Text="{Binding AutoAction}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool" Click="Options_OnClick">
+                        <StackPanel Spacing="4"><Path Classes="line" Data="{StaticResource ReaderAdjust}" /><TextBlock Text="Настройки" /></StackPanel>
+                    </Button>
+                </UniformGrid>
             </Grid>
         </Border>
+        <Border IsVisible="{Binding HasPanel}" Background="#44071218" ZIndex="5" PointerPressed="Dismiss_OnPressed" />
+        <Border IsVisible="{Binding HasPanel}" Width="390" HorizontalAlignment="Right" Background="{DynamicResource ReaderPageBrush}"
+                BoxShadow="-4 0 30 0 #38000000" ZIndex="6">
+            <Grid RowDefinitions="60,*">
+                <Border BorderBrush="#25778882" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto" Margin="22,0,12,0">
+                        <TextBlock Text="{Binding PanelTitle}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="icon" Click="ClosePanel_OnClick" ToolTip.Tip="Закрыть (Esc)">
+                            <Path Classes="line" Data="{StaticResource ReaderClose}" Width="15" Height="15" />
+                        </Button>
+                    </Grid>
+                </Border>
+                <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsOpen}" x:Name="OptionsScroll">
+                    <StackPanel Spacing="14" Margin="20,16,20,24">
+                        <UniformGrid Columns="3" Rows="2">
+                            <Button Classes="swatch" Classes.active="{Binding IsWhiteTheme}" Background="#FFFEFC" Foreground="#262726"
+                                    Content="Белая" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.White}" />
+                            <Button Classes="swatch" Classes.active="{Binding IsSepiaTheme}" Background="#F0E2C7" Foreground="#4B391D"
+                                    Content="Сепия" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Sepia}" />
+                            <Button Classes="swatch" Classes.active="{Binding IsSageTheme}" Background="#E2ECDF" Foreground="#253A30"
+                                    Content="Шалфей" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Sage}" />
+                            <Button Classes="swatch" Classes.active="{Binding IsGrayTheme}" Background="#DADBD9" Foreground="#303331"
+                                    Content="Серая" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Gray}" />
+                            <Button Classes="swatch" Classes.active="{Binding IsInkTheme}" Background="#192331" Foreground="#D2DDEB"
+                                    Content="Чернила" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Ink}" />
+                            <Button Classes="swatch" Classes.active="{Binding IsBlackTheme}" Background="#131512" Foreground="#F1F1E9"
+                                    Content="Ночь" Command="{Binding SetThemeCommand}" CommandParameter="{x:Static svc:ReaderThemeKind.Black}" />
+                        </UniformGrid>
+                        <TextBlock Text="{Binding BrightnessLabel}" />
+                        <Slider Minimum="20" Maximum="100" Value="{Binding Brightness, Mode=TwoWay}" />
+                        <TextBlock Text="{Binding WarmthLabel}" />
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Warmth, Mode=TwoWay}" />
+                        <CheckBox Content="Линейка для чтения  ·  Ctrl+L" IsChecked="{Binding ShowRuler, Mode=TwoWay}" />
+                        <ComboBox HorizontalAlignment="Stretch" IsVisible="{Binding ShowRuler}"
+                                  ItemsSource="{Binding Rulers}" SelectedIndex="{Binding RulerIndex, Mode=TwoWay}" />
+                        <TextBlock Text="Ведите линейку мышью или нажимайте Alt + ↑ / ↓." IsVisible="{Binding ShowRuler}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource ReaderMutedBrush}" />
+                        <ComboBox ItemsSource="{Binding FontChoices}" SelectedItem="{Binding FontFamily, Mode=TwoWay}" HorizontalAlignment="Stretch" />
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding FontSizeLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Меньше" Command="{Binding DecreaseFontCommand}">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="12" Maximum="32" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        Value="{Binding FontSize, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Больше" Command="{Binding IncreaseFontCommand}">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding LineSpacingLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Плотнее" Tag="line-" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="1" Maximum="2.4" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                        Value="{Binding LineSpacingFactor, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Свободнее" Tag="line+" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding ParagraphSpacingLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Меньше" Tag="para-" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="0" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                        Value="{Binding ParagraphSpacingFactor, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Больше" Tag="para+" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <WrapPanel Orientation="Horizontal">
+                            <ToggleButton Classes="choice" Content="По левому краю" Margin="0,0,8,8"
+                                          IsChecked="{Binding IsLeftAligned, Mode=OneWay}"
+                                          Command="{Binding SetAlignmentCommand}"
+                                          CommandParameter="{x:Static svc:ReaderAlignment.Left}" />
+                            <ToggleButton Classes="choice" Content="По ширине" Margin="0,0,8,8"
+                                          IsChecked="{Binding IsJustifyAligned, Mode=OneWay}"
+                                          Command="{Binding SetAlignmentCommand}"
+                                          CommandParameter="{x:Static svc:ReaderAlignment.Justify}" />
+                        </WrapPanel>
+                        <WrapPanel Orientation="Horizontal">
+                            <CheckBox Content="Переносы" Margin="0,0,16,8" IsChecked="{Binding Hyphenation, Mode=TwoWay}" />
+                            <CheckBox Content="Бионика" Margin="0,0,16,8" IsChecked="{Binding Bionic, Mode=TwoWay}" />
+                        </WrapPanel>
 
-        <Border IsVisible="{Binding HasFootnote}"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,72"
-                MaxWidth="560" Padding="16" CornerRadius="12"
-                Background="{DynamicResource ReaderPageBrush}">
+                        <TextBlock x:Name="ColumnsSection" Text="Страница и колонки" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding PageGapLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Меньше" Tag="gap-" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="16" Maximum="120" TickFrequency="4" IsSnapToTickEnabled="True"
+                                        Value="{Binding PageGap, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Больше" Tag="gap+" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding HorizontalMarginLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Меньше" Tag="margin-" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="16" Maximum="96" TickFrequency="4" IsSnapToTickEnabled="True"
+                                        Value="{Binding HorizontalMargin, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Больше" Tag="margin+" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <CheckBox Content="Разворот в широком окне" IsChecked="{Binding AllowSpread, Mode=TwoWay}" />
+                        <CheckBox Content="Прокрутка вместо страниц" IsChecked="{Binding ScrollMode, Mode=TwoWay}" />
+
+                        <TextBlock Text="Управление и перелистывание" FontSize="16" FontWeight="SemiBold" />
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding TapZoneLabel}" />
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Button Classes="stepper" ToolTip.Tip="Уже" Tag="zone-" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconMinus}" />
+                                </Button>
+                                <Slider Grid.Column="1" Minimum="5" Maximum="35" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        Value="{Binding TapZoneWidthPercent, Mode=TwoWay}" />
+                                <Button Grid.Column="2" Classes="stepper" ToolTip.Tip="Шире" Tag="zone+" Click="Step_OnClick">
+                                    <Path Data="{StaticResource IconPlus}" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                        <CheckBox Content="Левый край листает вперёд" IsChecked="{Binding ReverseTapZones, Mode=TwoWay}" />
+                        <CheckBox Content="Анимация сдвига страницы" IsChecked="{Binding Animate, Mode=TwoWay}" />
+                        <TextBlock Text="Проведите вверх или вниз вдоль левого края, чтобы изменить яркость." TextWrapping="Wrap" Foreground="{DynamicResource ReaderMutedBrush}" />
+                        <TextBlock Text="Ctrl+F  ·  Поиск     Ctrl+D  ·  Закладка&#10;Ctrl+N  ·  День и ночь     F11  ·  На весь экран"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource ReaderMutedBrush}" LineHeight="24" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Grid Grid.Row="1" IsVisible="{Binding IsNavigation}" RowDefinitions="Auto,Auto,*" Margin="12,12,12,8">
+                    <Button Content="Сохранить заметки в Markdown" IsVisible="{Binding CanExportNotes}"
+                            HorizontalAlignment="Stretch" Click="ExportNotes_OnClick" />
+                    <TextBox x:Name="FindBox" IsVisible="{Binding IsSearch}" PlaceholderText="Поиск по всем главам"
+                             Text="{Binding Query, Mode=TwoWay}" Margin="6,0,6,6" />
+                    <TextBlock Grid.Row="1" Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" Foreground="{DynamicResource ReaderMutedBrush}"
+                               Margin="9,4,9,10" />
+                    <ListBox Grid.Row="2" x:Name="LinkList" ItemsSource="{Binding Links}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,1" />
+                            </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="read:ReaderLink">
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <Button Classes="nav" Classes.current="{Binding IsCurrent}" Click="Link_OnClick" Padding="10,9">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Caption}" Classes="muted" />
+                                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="4" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Classes="icon" IsVisible="{Binding CanEdit}" ToolTip.Tip="Изменить" Click="EditLink_OnClick">
+                                        <Path Classes="line" Data="{StaticResource ReaderNotes}" Width="15" Height="15" />
+                                    </Button>
+                                    <Button Grid.Column="2" Classes="icon" IsVisible="{Binding CanRemove}" ToolTip.Tip="Удалить" Click="RemoveLink_OnClick">
+                                        <Path Classes="line" Data="{StaticResource ReaderRemove}" Width="15" Height="15" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+                <ScrollViewer Grid.Row="1" IsVisible="{Binding IsEditor}">
+                    <StackPanel Margin="22" Spacing="18">
+                        <Border Background="#228C9E91" CornerRadius="6" Padding="16">
+                            <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" MaxLines="7" TextTrimming="CharacterEllipsis" FontSize="16" />
+                        </Border>
+                        <TextBlock Text="Цвет выделения" FontWeight="SemiBold" />
+                        <WrapPanel>
+                            <RadioButton Content="Мёд" Foreground="#B78724" Margin="0,0,14,0" GroupName="Color" IsChecked="{Binding Gold, Mode=TwoWay}" />
+                            <RadioButton Content="Мята" Foreground="#2E9C81" Margin="0,0,14,0" GroupName="Color" IsChecked="{Binding Mint, Mode=TwoWay}" />
+                            <RadioButton Content="Роза" Foreground="#C56A85" GroupName="Color" IsChecked="{Binding Rose, Mode=TwoWay}" />
+                        </WrapPanel>
+                        <TextBox Height="132" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                 PlaceholderText="Добавьте заметку, если хотите" Text="{Binding NoteText, Mode=TwoWay}" />
+                        <Button Classes="primary" HorizontalAlignment="Stretch" Content="Сохранить выделение" Click="SaveNote_OnClick" />
+                    </StackPanel>
+                </ScrollViewer>
+                <StackPanel Grid.Row="1" Margin="22" Spacing="18" IsVisible="{Binding IsSpeechPanel}">
+                    <Button Content="Аудиокнига по ролям…" Click="Narration_OnClick" HorizontalAlignment="Stretch" />
+                    <TextBlock Text="Голос Windows" FontWeight="SemiBold" />
+                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Voices}" IsEnabled="{Binding !Speaking}"
+                              SelectedItem="{Binding SelectedVoice, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding SpeechRateLabel}" />
+                    <Slider Minimum="-5" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                            IsEnabled="{Binding !Speaking}" Value="{Binding SpeechRate, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding SpeechMessage}" TextWrapping="Wrap" />
+                    <Button Classes="primary" Content="{Binding SpeechAction}" IsVisible="{Binding !Speaking}"
+                            IsEnabled="{Binding CanSpeak}" Click="StartSpeech_OnClick" HorizontalAlignment="Stretch" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10" IsVisible="{Binding Speaking}">
+                        <Button Classes="primary" Content="{Binding PauseAction}" HorizontalAlignment="Stretch" Click="PauseSpeech_OnClick" />
+                        <Button Grid.Column="1" Content="Остановить" HorizontalAlignment="Stretch" Click="StopSpeech_OnClick" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Margin="22" Spacing="16" IsVisible="{Binding IsAutoPanel}">
+                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding ScrollModes}"
+                              SelectedIndex="{Binding AutoModeIndex, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding SpeedLabel}" />
+                    <Slider Minimum="5" Maximum="120" Value="{Binding AutoScrollSpeed, Mode=TwoWay}" />
+                    <TextBlock Text="Текст будет двигаться вверх. Чтобы остановиться, нажмите на страницу или пробел." TextWrapping="Wrap" />
+                    <Button Classes="primary" Content="Начать чтение" Click="StartAuto_OnClick" HorizontalAlignment="Stretch" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Border x:Name="SelectionBar" Classes="bar" CornerRadius="10" VerticalAlignment="Bottom"
+                HorizontalAlignment="Center" IsVisible="False" Margin="0,0,0,115" Padding="8,4">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Копировать" Width="120" Click="Copy_OnClick" />
+                <Button Content="Выделить и записать" Width="174" Click="Annotate_OnClick" />
+                <Button IsVisible="{Binding SupportsSpeech}" Content="Слушать" Width="92" Click="SpeakSelection_OnClick" />
+                <Button Classes="icon" Click="ClearSelection_OnClick"><Path Classes="line" Data="{StaticResource ReaderClose}" /></Button>
+            </StackPanel>
+        </Border>
+        <Border IsVisible="{Binding HasFootnote}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24,0,24,112"
+                ZIndex="7" MaxWidth="560" Padding="16" CornerRadius="12" Background="{DynamicResource ReaderPageBrush}"
+                BoxShadow="0 8 28 0 #33000000">
             <StackPanel Spacing="8">
-                <TextBlock Text="{Binding Footnote}" TextWrapping="Wrap" />
+                <ScrollViewer MaxHeight="280"><TextBlock Text="{Binding Footnote}" TextWrapping="Wrap" /></ScrollViewer>
                 <Button Content="Закрыть" HorizontalAlignment="Right" Command="{Binding CloseFootnoteCommand}" />
             </StackPanel>
         </Border>
     </Grid>
+    </ThemeVariantScope>
 </UserControl>

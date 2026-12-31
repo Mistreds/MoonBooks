@@ -1,0 +1,140 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:n="using:MoonBooks.Narration"
+        x:Class="MoonBooks.Views.NarrationWindow"
+        Title="Аудиокнига по ролям · MoonBooks" Width="1040" Height="754"
+        MinWidth="830" MinHeight="585" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource CanvasBrush}">
+    <Window.Styles>
+        <Style Selector="Button.soft">
+            <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="16" />
+        </Style>
+        <Style Selector="TextBlock.caption">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="17" />
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="TextBox.role">
+            <Setter Property="Background" Value="{StaticResource CanvasBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource InkMutedBrush}" />
+        </Style>
+        <Style Selector="TextBox.role.dialogue">
+            <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Background="#193B3B" Padding="24,16">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                <StackPanel Spacing="3">
+                    <TextBlock Text="Аудиокнига по ролям" Foreground="White" Classes="h2" />
+                    <TextBlock x:Name="BookTitle" Foreground="#A6D8CD" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <CheckBox Grid.Column="1" x:Name="WholeBook" Content="Вся книга" Foreground="White"
+                          IsCheckedChanged="ScopeChanged" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+        <Grid Grid.Row="1" x:Name="Workspace" ColumnDefinitions="*,306" ColumnSpacing="16" Margin="18,16">
+            <Border CornerRadius="12" Background="White" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+                    <ComboBox x:Name="ChapterPicker" HorizontalAlignment="Stretch" SelectionChanged="ChapterChanged">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="n:ScriptChapter">
+                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="8,0">
+                        <TextBlock Classes="caption" x:Name="Summary" VerticalAlignment="Center" />
+                        <CheckBox Grid.Column="1" x:Name="Unclear" Content="Без роли" IsCheckedChanged="FilterChanged" />
+                    </Grid>
+                    <ListBox Grid.Row="2" x:Name="Lines" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="n:SpeechLine">
+                                <Grid ColumnDefinitions="136,*,Auto" ColumnSpacing="10">
+                                    <TextBox Classes="role" Classes.dialogue="{Binding Dialogue}" Text="{Binding Role, Mode=TwoWay}" MaxLength="48" MinHeight="34"
+                                             VerticalAlignment="Top" FontSize="13" Padding="8,5" LostFocus="RoleEdited"
+                                             ToolTip.Tip="Введите имя. Ручное назначение сохраняется при повторном разборе." />
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,6,0,2"
+                                               FontFamily="Georgia" FontSize="16" LineHeight="23" />
+                                    <Button Grid.Column="2" Click="Unlock" Content="↺" Width="28" Padding="0"
+                                            VerticalAlignment="Top" IsVisible="{Binding Locked}"
+                                            ToolTip.Tip="Снять ручное назначение" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Grid.Row="3" Margin="8,2" Classes="caption"
+                               Text="Исправьте имя слева. Одинаковые имена звучат одинаково. Значок ↺ снимает ручное назначение." />
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10" Margin="2,2,12,10">
+                    <TextBlock Classes="section" Text="1   Разобрать диалоги" />
+                    <Button Classes="soft" Click="AnalyzeLocally" Content="Qwen3 на этом компьютере" />
+                    <Button Classes="soft" Click="PrepareCodex" Content="Разобрать с Codex…" />
+                    <Border x:Name="ConfirmPanel" Background="#FFF2DC" Padding="12" CornerRadius="8" IsVisible="False">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="Consent" TextWrapping="Wrap" />
+                            <Button Classes="primary" Click="RunCodex" Content="Отправить в Codex" HorizontalAlignment="Stretch" />
+                            <Button Click="Dismiss" Content="Отмена" HorizontalAlignment="Stretch" />
+                        </StackPanel>
+                    </Border>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                        <Button Content="Задание в файл" Padding="4,0" Click="ExportTask" HorizontalAlignment="Stretch" />
+                        <Button Grid.Column="1" Content="Загрузить ответ" Padding="4,0" Click="ImportAnswer" HorizontalAlignment="Stretch" />
+                    </Grid>
+                    <TextBlock Classes="caption" Text="Для разбора в чате приложите файл задания к сообщению и попросите вернуть JSON с ролями." />
+                    <Border Height="1" Background="{StaticResource HairlineBrush}" Margin="0,3" />
+                    <TextBlock Classes="section" Text="2   Настроить голоса" />
+                    <ComboBox x:Name="Engine" HorizontalAlignment="Stretch" SelectionChanged="EngineChanged">
+                        <ComboBoxItem Content="VoxCPM2  ·  GPU  ·  MP3" />
+                        <ComboBoxItem Content="Голос Windows  ·  WAV" />
+                    </ComboBox>
+                    <StackPanel x:Name="ReferencePanel" Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button Classes="soft" Content="Выбрать образец" Click="ChooseReference" />
+                            <Button Grid.Column="1" Content="Сброс" Click="ClearReference" Padding="10,0" />
+                        </Grid>
+                        <TextBlock Classes="caption" x:Name="SampleName" Text="Без образца будет создан голос рассказчика." />
+                        <Grid x:Name="SampleOptions" ColumnDefinitions="*,110" IsVisible="False">
+                            <TextBlock Classes="caption" Text="Начало образца, с" VerticalAlignment="Center" />
+                            <NumericUpDown Grid.Column="1" x:Name="SampleStart" Minimum="0" Maximum="999999"
+                                           Value="0" Increment="1" FormatString="0" />
+                        </Grid>
+                        <TextBlock Classes="caption" Text="Нужно до 10 секунд чистой речи. Используйте запись и голос, на которые у вас есть разрешение." />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="Различие голосов" />
+                        <TextBlock Grid.Column="1" x:Name="StrengthLabel" Foreground="{StaticResource AccentBrush}" />
+                    </Grid>
+                    <Slider x:Name="Strength" Minimum="0" Maximum="100" Value="60" TickFrequency="5" IsSnapToTickEnabled="True" />
+                    <Button Classes="soft" Click="Preview" Content="Озвучить пробу" />
+                    <Button Classes="primary" HorizontalAlignment="Stretch" Click="Render" x:Name="RenderButton" Content="Озвучить главу" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Border Grid.Row="2" Background="White" Padding="22,12">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+                <StackPanel Spacing="8" VerticalAlignment="Center">
+                    <TextBlock x:Name="Status" TextWrapping="Wrap" />
+                    <ProgressBar x:Name="Progress" Height="4" IsVisible="False" />
+                </StackPanel>
+                <Button Grid.Column="1" x:Name="StopButton" IsVisible="False" Classes="danger" Content="Остановить" Click="Stop" />
+                <Button Grid.Column="2" x:Name="PlayButton" IsVisible="False" Content="Слушать" Click="Play" />
+                <Button Grid.Column="3" Content="Открыть папку" Click="OpenFolder" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

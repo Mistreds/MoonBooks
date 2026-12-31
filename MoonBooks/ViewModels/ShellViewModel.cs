@@ -2,6 +2,7 @@ using System;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MoonBooks.Core.Domain;
@@ -45,7 +46,23 @@ public sealed class ShellViewModel : ViewModelBase
         _watcher = watcher;
         _scheduler = scheduler;
         _sync = sync;
-        library.Attach(OpenBookAsync);
+        library.Attach(id =>
+        {
+            var done = new TaskCompletionSource<bool>();
+            Dispatcher.UIThread.Post(async () =>
+            {
+                try
+                {
+                    await OpenBookAsync(id);
+                    done.TrySetResult(true);
+                }
+                catch (Exception ex)
+                {
+                    done.TrySetException(ex);
+                }
+            }, DispatcherPriority.Background);
+            return done.Task;
+        });
         ShowLibraryCommand = ReactiveCommand.CreateFromTask(ShowLibraryAsync);
         ShowSettingsCommand = ReactiveCommand.CreateFromTask(ShowSettingsAsync);
         SyncCommand = ReactiveCommand.CreateFromTask(() => sync.SyncNowAsync());
@@ -71,10 +88,15 @@ public sealed class ShellViewModel : ViewModelBase
         {
             this.RaiseAndSetIfChanged(ref _currentPage, value);
             this.RaisePropertyChanged(nameof(ShowSidebar));
+            this.RaisePropertyChanged(nameof(IsLibraryPage));
+            this.RaisePropertyChanged(nameof(IsSettingsPage));
         }
     }
 
+    public bool CanSync => _settings.Current.SyncProvider != SyncProviderKind.None;
     public bool ShowSidebar => CurrentPage is not ReaderViewModel;
+    public bool IsLibraryPage => CurrentPage is LibraryViewModel;
+    public bool IsSettingsPage => CurrentPage is SettingsViewModel;
 
     public string SyncMessage
     {
@@ -95,7 +117,21 @@ public sealed class ShellViewModel : ViewModelBase
         System.IO.Directory.CreateDirectory(_settings.Current.LibraryPath);
         await _categories.EnsureFavoritesAsync(default);
         _watcher.Start();
-        _settings.Changes.Subscribe(_ => _watcher.Start());
+        var libraryPath = _settings.Current.LibraryPath;
+        var watching = _settings.Current.WatchLibrary;
+        _settings.Changes.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(settings =>
+        {
+            this.RaisePropertyChanged(nameof(CanSync));
+            if (!CanSync)
+                SyncMessage = "Синхронизация выключена";
+            else if (SyncState is SyncState.Disabled)
+                SyncMessage = "Готово к синхронизации";
+            if (libraryPath == settings.LibraryPath && watching == settings.WatchLibrary)
+                return;
+            libraryPath = settings.LibraryPath;
+            watching = settings.WatchLibrary;
+            _watcher.Start();
+        });
         CurrentPage = Library;
         await Library.LoadAsync();
         _scheduler.Start();
@@ -103,38 +139,59 @@ public sealed class ShellViewModel : ViewModelBase
 
     public async Task ShowLibraryAsync()
     {
-        if (_reader is not null)
+        var reader = _reader;
+        _reader = null;
+        if (reader is not null)
         {
-            await _reader.FlushAsync();
-            _reader = null;
-            await _scheduler.OnBookOpenCloseAsync();
+            await reader.FlushAsync();
+            await reader.DisposeAsync();
         }
 
         CurrentPage = Library;
         await Library.LoadAsync();
+        if (reader is not null)
+            await _scheduler.OnBookOpenCloseAsync();
     }
 
     public Task ShowSettingsAsync()
     {
+        Settings.Refresh();
         CurrentPage = Settings;
         return Task.CompletedTask;
     }
 
     public async Task OpenBookAsync(long bookId)
     {
-        var reader = _services.GetRequiredService<ReaderViewModel>();
+        if (_reader is not null)
+        {
+            await _reader.FlushAsync();
+            await _reader.DisposeAsync();
+            _reader = null;
+        }
+
+        await _scheduler.OnBookOpenCloseAsync();
+        // The shell owns the reading session. The root container must not keep
+        // every previously opened book and dispose its reader again on exit.
+        var reader = ActivatorUtilities.CreateInstance<ReaderViewModel>(_services);
         var opened = await reader.LoadAsync(bookId);
         if (!opened)
+        {
+            await reader.DisposeAsync();
             return;
+        }
+
         _reader = reader;
         CurrentPage = reader;
-        await _scheduler.OnBookOpenCloseAsync();
     }
 
     public async Task ShutdownAsync()
     {
         if (_reader is not null)
+        {
             await _reader.FlushAsync();
+            await _reader.DisposeAsync();
+            _reader = null;
+        }
         _watcher.Dispose();
         _scheduler.Dispose();
     }

@@ -95,6 +95,11 @@ public sealed class LibraryService : ILibraryService
 
         db.Books.Remove(book);
         await db.SaveChangesAsync(ct);
+        await _settings.UpdateAsync(s =>
+        {
+            s.Bookmarks.RemoveAll(mark => mark.BookId == id);
+            s.Notes.RemoveAll(note => note.BookId == id);
+        }, ct);
         Notify(new LibraryChanged(LibraryChangeKind.Delete, id));
     }
 
@@ -116,6 +121,17 @@ public sealed class LibraryService : ILibraryService
         var book = await db.Books.FirstOrDefaultAsync(item => item.Id == bookId, ct);
         if (book is not null)
             book.LastOpenedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task UpdateContentStatsAsync(long bookId, int chapterCount, int totalChars, CancellationToken ct)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var book = await db.Books.FirstOrDefaultAsync(item => item.Id == bookId, ct);
+        if (book is null)
+            return;
+        book.ChapterCount = Math.Max(0, chapterCount);
+        book.TotalChars = Math.Max(0, totalChars);
         await db.SaveChangesAsync(ct);
     }
 }

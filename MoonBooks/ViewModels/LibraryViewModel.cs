@@ -12,8 +12,10 @@ using ReactiveUI.SourceGenerators;
 
 namespace MoonBooks.ViewModels;
 
-public partial class LibraryViewModel : ViewModelBase
+public partial class LibraryViewModel : ViewModelBase, IDisposable
 {
+    private readonly IDisposable _searchSubscription;
+    private readonly IDisposable _librarySubscription;
     private readonly ILibraryService _library;
     private readonly IBookImportService _import;
     private readonly IDialogService _dialogs;
@@ -21,7 +23,7 @@ public partial class LibraryViewModel : ViewModelBase
     private readonly ICoverCache _covers;
     private readonly ISettingsService _settings;
     private Func<long, Task> _openBook = _ => Task.CompletedTask;
-    private int _totalBooks;
+    private int _reloadVersion;
 
     public LibraryViewModel(
         ILibraryService library,
@@ -44,13 +46,13 @@ public partial class LibraryViewModel : ViewModelBase
         SelectShelfCommand = ReactiveCommand.CreateFromTask<ShelfFilterViewModel>(SelectShelfAsync);
         ShowAllCommand = ReactiveCommand.CreateFromTask<ShelfRowViewModel>(ShowAllAsync);
 
-        this.WhenAnyValue(view => view.SearchText)
+        _searchSubscription = this.WhenAnyValue(view => view.SearchText)
             .Skip(1)
             .Throttle(TimeSpan.FromMilliseconds(250))
             .ObserveOn(ReactiveUI.RxSchedulers.MainThreadScheduler)
             .Subscribe(async _ => await ReloadAsync());
 
-        _library.Changes
+        _librarySubscription = _library.Changes
             .Throttle(TimeSpan.FromMilliseconds(200))
             .ObserveOn(ReactiveUI.RxSchedulers.MainThreadScheduler)
             .Subscribe(async _ => await ReloadAsync());
@@ -70,7 +72,7 @@ public partial class LibraryViewModel : ViewModelBase
     public ObservableCollection<BookCardViewModel> ContinueReading { get; } = [];
     public ObservableCollection<ShelfFilterViewModel> Shelves { get; } = [];
     public ObservableCollection<ShelfRowViewModel> ShelfRows { get; } = [];
-    public bool ShowContinue => ContinueReading.Count > 0 && string.IsNullOrWhiteSpace(SearchText);
+    public bool ShowContinue => ContinueReading.Count > 0 && SelectedShelf == "Все книги" && string.IsNullOrWhiteSpace(SearchText);
     public bool IsShelves => ViewMode == LibraryViewMode.Shelves;
     public bool IsGrid => ViewMode == LibraryViewMode.Grid;
     public bool IsList => ViewMode == LibraryViewMode.List;
@@ -83,15 +85,26 @@ public partial class LibraryViewModel : ViewModelBase
 
     public void Attach(Func<long, Task> openBook) => _openBook = openBook;
 
-    public async Task LoadAsync() => await ReloadAsync();
+    public void Dispose()
+    {
+        _searchSubscription.Dispose();
+        _librarySubscription.Dispose();
+    }
+
+    public async Task LoadAsync()
+    {
+        Status = string.Empty;
+        await ReloadAsync();
+    }
 
     public void SetBooksPerRow(double width)
     {
-        var next = Math.Max(1, (int)Math.Floor((width - 32) / (148 + 22)));
+        var next = Math.Max(1, (int)Math.Floor(width / (148 + 16)));
         if (next != BooksPerRow)
         {
             BooksPerRow = next;
-            _ = ReloadAsync();
+            if (IsShelves)
+                _ = ReloadAsync();
         }
     }
 
@@ -106,8 +119,12 @@ public partial class LibraryViewModel : ViewModelBase
 
     private async Task ReloadAsync()
     {
+        var version = ++_reloadVersion;
         var all = await _library.QueryAsync(new LibraryQuery(), CancellationToken.None);
-        _totalBooks = all.Count;
+        if (version != _reloadVersion)
+            return;
+        ViewMode = _settings.Current.ViewMode;
+        BuildShelves(all);
         var search = SearchText?.Trim();
         IReadOnlyList<Book> filtered = all;
         if (!string.IsNullOrWhiteSpace(search))
@@ -128,18 +145,23 @@ public partial class LibraryViewModel : ViewModelBase
         else if (selected?.CategoryId is long categoryId)
             filtered = filtered.Where(book => book.Categories.Any(link => link.CategoryId == categoryId)).ToList();
 
-        Replace(Books, filtered.Select(Card));
-        var reading = all.Where(book => book.ReadingState?.Status == BookStatus.Reading)
+        var cards = filtered.Select(Card).ToList();
+        Replace(Books, cards);
+        var reading = filtered.Where(book => book.ReadingState?.Status == BookStatus.Reading)
             .OrderByDescending(book => book.ReadingState!.UpdatedAtUtc)
             .Take(8)
-            .Select(Card)
+            .Select(book => cards.First(card => card.Id == book.Id))
             .ToList();
         Replace(ContinueReading, reading);
-        BuildShelves(all);
-        BuildRows(all);
-        IsLibraryEmpty = _totalBooks == 0;
-        IsSearchMiss = _totalBooks > 0 && Books.Count == 0;
-        Summary = _totalBooks == 0 ? "Пока нет книг" : $"{_totalBooks} книг";
+        BuildRows(filtered);
+        IsLibraryEmpty = all.Count == 0;
+        IsSearchMiss = all.Count > 0 && Books.Count == 0;
+        var count = filtered.Count;
+        var noun = (count % 100) is >= 11 and <= 14 ? "книг" : (count % 10) switch
+        {
+            1 => "книга", 2 or 3 or 4 => "книги", _ => "книг",
+        };
+        Summary = $"{count} {noun}";
         this.RaisePropertyChanged(nameof(ShowContinue));
         this.RaisePropertyChanged(nameof(IsShelves));
         this.RaisePropertyChanged(nameof(IsGrid));
@@ -168,14 +190,22 @@ public partial class LibraryViewModel : ViewModelBase
             });
         }
 
+        if (!items.Any(item => item.Name == SelectedShelf))
+            SelectedShelf = "Все книги";
         Shelves.Clear();
         foreach (var item in items)
+        {
+            item.IsSelected = item.Name == SelectedShelf;
             Shelves.Add(item);
+        }
     }
 
     private void BuildRows(IReadOnlyList<Book> all)
     {
         ShelfRows.Clear();
+        if (!IsShelves)
+            return;
+        var cards = Books.ToDictionary(card => card.Id);
         void Add(string name, string key, long? categoryId, IEnumerable<Book> books)
         {
             var list = books.ToList();
@@ -183,15 +213,16 @@ public partial class LibraryViewModel : ViewModelBase
                 return;
             var row = new ShelfRowViewModel { Name = name, Key = key, CategoryId = categoryId };
             var take = Math.Max(1, BooksPerRow * 2);
-            foreach (var card in list.Take(take).Select(Card))
+            foreach (var card in list.Take(take).Select(book => cards[book.Id]))
                 row.Books.Add(card);
             row.HasMore = list.Count > take;
             ShelfRows.Add(row);
         }
 
+        Add("Все книги", "all", null, all);
         Add("Читаю", "reading", null, all.Where(book => book.ReadingState?.Status == BookStatus.Reading));
         Add("Прочитано", "finished", null, all.Where(book => book.ReadingState?.Status == BookStatus.Finished));
-        Add("Избранное", "favorites", null, all.Where(book => book.Categories.Any(link => link.Category.IsSystem && link.Category.Name == Category.FavoritesName)));
+        Add("Избранное", "favorites", null, all.Where(book => cards[book.Id].IsFavorite));
         foreach (var category in all.SelectMany(book => book.Categories).Select(link => link.Category).Where(category => !category.IsSystem).DistinctBy(category => category.Id).OrderBy(category => category.Kind).ThenBy(category => category.Name))
         {
             Add(category.Name, "category", category.Id, all.Where(book => book.Categories.Any(link => link.CategoryId == category.Id)));
@@ -202,9 +233,10 @@ public partial class LibraryViewModel : ViewModelBase
         book,
         _covers.GetPath(book.CoverCacheKey),
         card => _openBook(card.Id),
-        async card => await _dialogs.ShowCategoriesAsync(card.Id),
+        async card => { await _dialogs.ShowCategoriesAsync(card.Id); await ReloadAsync(); },
         ToggleFavoriteAsync,
-        DeleteAsync);
+        card => DeleteAsync(card, deleteFile: true),
+        card => DeleteAsync(card, deleteFile: false));
 
     private async Task ToggleFavoriteAsync(BookCardViewModel card)
     {
@@ -226,9 +258,14 @@ public partial class LibraryViewModel : ViewModelBase
         await ReloadAsync();
     }
 
-    private async Task DeleteAsync(BookCardViewModel card)
+    private async Task DeleteAsync(BookCardViewModel card, bool deleteFile)
     {
-        var deleteFile = await _dialogs.ConfirmAsync("Удалить книгу", $"Удалить «{card.Title}» вместе с файлом?");
+        var title = deleteFile ? "Удалить книгу и файл" : "Убрать из библиотеки";
+        var message = deleteFile
+            ? $"Удалить «{card.Title}» вместе с файлом и прогрессом чтения? Книга исчезнет со всех полок."
+            : $"Убрать «{card.Title}» из каталога? Прогресс и привязки к полкам будут удалены. Файл останется на диске.";
+        if (!await _dialogs.ConfirmAsync(title, message))
+            return;
         await _library.DeleteBookAsync(card.Id, deleteFile, CancellationToken.None);
         await ReloadAsync();
     }
@@ -269,11 +306,11 @@ public partial class LibraryViewModel : ViewModelBase
 
     private async Task SetViewModeAsync(LibraryViewMode mode)
     {
+        if (mode == LibraryViewMode.Shelves)
+            SelectedShelf = "Все книги";
         ViewMode = mode;
         await _settings.UpdateAsync(settings => settings.ViewMode = mode);
-        this.RaisePropertyChanged(nameof(IsShelves));
-        this.RaisePropertyChanged(nameof(IsGrid));
-        this.RaisePropertyChanged(nameof(IsList));
+        await ReloadAsync();
     }
 
     private async Task SelectShelfAsync(ShelfFilterViewModel shelf)
@@ -281,14 +318,14 @@ public partial class LibraryViewModel : ViewModelBase
         SelectedShelf = shelf.Name;
         if (ViewMode == LibraryViewMode.Shelves)
             await SetViewModeAsync(LibraryViewMode.Grid);
-        await ReloadAsync();
+        else
+            await ReloadAsync();
     }
 
     private async Task ShowAllAsync(ShelfRowViewModel row)
     {
         SelectedShelf = row.Name;
         await SetViewModeAsync(LibraryViewMode.Grid);
-        await ReloadAsync();
     }
 
     private static void Replace(ObservableCollection<BookCardViewModel> target, IEnumerable<BookCardViewModel> items)

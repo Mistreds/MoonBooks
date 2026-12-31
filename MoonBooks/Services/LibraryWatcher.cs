@@ -18,16 +18,18 @@ public sealed class LibraryWatcher : IDisposable
     private readonly ISettingsService _settings;
     private readonly IBookImportService _import;
     private readonly IDbContextFactory<BookDbContext> _dbFactory;
+    private readonly ILibraryService? _library;
     private readonly object _gate = new();
     private FileSystemWatcher? _watcher;
     private CancellationTokenSource? _debounce;
     private readonly List<string> _pending = [];
 
-    public LibraryWatcher(ISettingsService settings, IBookImportService import, IDbContextFactory<BookDbContext> dbFactory)
+    public LibraryWatcher(ISettingsService settings, IBookImportService import, IDbContextFactory<BookDbContext> dbFactory, ILibraryService? library = null)
     {
         _settings = settings;
         _import = import;
         _dbFactory = dbFactory;
+        _library = library;
     }
 
     public void Start()
@@ -62,6 +64,10 @@ public sealed class LibraryWatcher : IDisposable
 
     public async Task HandleDeletedAsync(string fullPath, CancellationToken ct)
     {
+        var folder = _settings.Current.LibraryPath;
+        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(fullPath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+                StringComparison.OrdinalIgnoreCase))
+            return;
         var name = Path.GetFileName(fullPath);
         if (string.IsNullOrWhiteSpace(name))
             return;
@@ -73,11 +79,15 @@ public sealed class LibraryWatcher : IDisposable
             return;
         book.IsMissing = true;
         await db.SaveChangesAsync(ct);
+        _library?.Notify(new LibraryChanged(LibraryChangeKind.Upsert, book.Id));
     }
 
     private void Queue(string path)
     {
-        if (!path.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+        if (!path.EndsWith(".fb2", StringComparison.OrdinalIgnoreCase) &&
+            !path.EndsWith(".fb2.zip", StringComparison.OrdinalIgnoreCase) &&
+            !path.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) &&
+            !path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
             return;
         lock (_gate)
         {
@@ -115,6 +125,7 @@ public sealed class LibraryWatcher : IDisposable
     public void Dispose()
     {
         Stop();
+        _debounce?.Cancel();
         _debounce?.Dispose();
     }
 }

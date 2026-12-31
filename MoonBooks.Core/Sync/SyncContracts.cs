@@ -45,7 +45,10 @@ public static class MoonPlusPositionCodec
         var split = int.Parse(text[(at + 1)..hash], System.Globalization.CultureInfo.InvariantCulture);
         var position = int.Parse(text[(hash + 1)..colon], System.Globalization.CultureInfo.InvariantCulture);
         var percentText = text[(colon + 1)..^1];
-        var percent = double.Parse(percentText, System.Globalization.CultureInfo.InvariantCulture);
+        var percent = double.Parse(percentText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture);
+        if (timestamp < 0 || chapter < 0 || split < 0 || position < 0 ||
+            !double.IsFinite(percent) || percent is < 0 or > 100)
+            throw new FormatException("Недопустимые значения в позиции Moon+.");
         return new MoonPlusPosition(timestamp, chapter, split, position, percent);
     }
 

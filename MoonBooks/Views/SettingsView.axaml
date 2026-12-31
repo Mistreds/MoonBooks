@@ -5,7 +5,7 @@
              x:Class="MoonBooks.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
     <ScrollViewer>
-        <StackPanel Margin="32,28" Spacing="28" MaxWidth="720" HorizontalAlignment="Left">
+        <StackPanel Margin="32,28,32,48" Spacing="28" MaxWidth="720" HorizontalAlignment="Center">
             <StackPanel Spacing="4">
                 <TextBlock Text="Настройки" Classes="h1" />
                 <TextBlock Text="Библиотека, чтение и вид полок" Classes="caption" />
@@ -14,53 +14,62 @@
             <StackPanel Spacing="12">
                 <TextBlock Text="Библиотека" Classes="h2" />
                 <TextBox Text="{Binding LibraryPath}" PlaceholderText="Папка с книгами" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="Обзор…" Click="BrowseLibrary_OnClick" />
-                    <CheckBox Content="Перенести книги" IsChecked="{Binding MoveBooks}" VerticalAlignment="Center" />
-                    <Button Classes="primary" Content="Сохранить папку" Command="{Binding ChangeLibraryCommand}" />
-                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                    <Button Content="Обзор…" Margin="0,0,8,8" Click="BrowseLibrary_OnClick" />
+                    <CheckBox Content="Перенести книги" Margin="0,0,8,8" IsChecked="{Binding MoveBooks}" VerticalAlignment="Center" />
+                    <Button Classes="primary" Content="Сохранить папку" Margin="0,0,8,8" Command="{Binding ChangeLibraryCommand}" />
+                </WrapPanel>
                 <CheckBox Content="Следить за папкой и добавлять новые файлы" IsChecked="{Binding WatchLibrary}" />
             </StackPanel>
 
             <StackPanel Spacing="12">
                 <TextBlock Text="Вид библиотеки" Classes="h2" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="Полки" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.Shelves}" />
-                    <Button Content="Сетка" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.Grid}" />
-                    <Button Content="Список" Command="{Binding SetViewModeCommand}" CommandParameter="{x:Static svc:LibraryViewMode.List}" />
-                </StackPanel>
-                <TextBlock Classes="caption" Text="{Binding ViewMode}" />
+                <WrapPanel Orientation="Horizontal">
+                    <ToggleButton Classes="choice" Content="Полки" Margin="0,0,8,8"
+                                  IsChecked="{Binding IsShelvesMode, Mode=OneWay}"
+                                  Command="{Binding SetViewModeCommand}"
+                                  CommandParameter="{x:Static svc:LibraryViewMode.Shelves}" />
+                    <ToggleButton Classes="choice" Content="Сетка" Margin="0,0,8,8"
+                                  IsChecked="{Binding IsGridMode, Mode=OneWay}"
+                                  Command="{Binding SetViewModeCommand}"
+                                  CommandParameter="{x:Static svc:LibraryViewMode.Grid}" />
+                    <ToggleButton Classes="choice" Content="Список" Margin="0,0,8,8"
+                                  IsChecked="{Binding IsListMode, Mode=OneWay}"
+                                  Command="{Binding SetViewModeCommand}"
+                                  CommandParameter="{x:Static svc:LibraryViewMode.List}" />
+                </WrapPanel>
+                <TextBlock Classes="caption" Text="{Binding ViewModeLabel}" />
             </StackPanel>
 
             <StackPanel Spacing="12">
                 <TextBlock Text="Чтение" Classes="h2" />
-                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
-                    <TextBlock Text="Шрифт" VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1" ItemsSource="{Binding FontChoices}" SelectedItem="{Binding FontFamily}" HorizontalAlignment="Left" MinWidth="220" />
+                <Grid ColumnDefinitions="190,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+                    <TextBlock Text="Шрифт" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding FontChoices}" SelectedItem="{Binding FontFamily}" HorizontalAlignment="Stretch" />
 
-                    <TextBlock Grid.Row="1" Text="Размер" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1" Text="Размер" TextWrapping="Wrap" VerticalAlignment="Center" />
                     <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="12" Maximum="32" Increment="1" Value="{Binding FontSize}" HorizontalAlignment="Left" Width="120" />
 
-                    <TextBlock Grid.Row="2" Text="Интервал" VerticalAlignment="Center" />
-                    <ComboBox Grid.Row="2" Grid.Column="1" SelectedItem="{Binding LineSpacing}" HorizontalAlignment="Left" MinWidth="220">
-                        <svc:LineSpacingPreset>Tight</svc:LineSpacingPreset>
-                        <svc:LineSpacingPreset>Normal</svc:LineSpacingPreset>
-                        <svc:LineSpacingPreset>Relaxed</svc:LineSpacingPreset>
-                    </ComboBox>
+                    <TextBlock Grid.Row="2" Text="Межстрочный интервал" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="2.4" Increment="0.05" FormatString="0.00" Value="{Binding LineSpacingFactor}" HorizontalAlignment="Left" Width="120" />
 
-                    <TextBlock Grid.Row="3" Text="Тема" VerticalAlignment="Center" />
-                    <ComboBox Grid.Row="3" Grid.Column="1" SelectedItem="{Binding Theme}" HorizontalAlignment="Left" MinWidth="220">
-                        <svc:ReaderThemeKind>White</svc:ReaderThemeKind>
-                        <svc:ReaderThemeKind>Sepia</svc:ReaderThemeKind>
-                        <svc:ReaderThemeKind>Gray</svc:ReaderThemeKind>
-                        <svc:ReaderThemeKind>Black</svc:ReaderThemeKind>
-                    </ComboBox>
+                    <TextBlock Grid.Row="3" Text="Интервал абзацев" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1.5" Increment="0.05" FormatString="0.00" Value="{Binding ParagraphSpacingFactor}" HorizontalAlignment="Left" Width="120" />
 
-                    <TextBlock Grid.Row="4" Text="Выравнивание" VerticalAlignment="Center" />
-                    <ComboBox Grid.Row="4" Grid.Column="1" SelectedItem="{Binding Alignment}" HorizontalAlignment="Left" MinWidth="220">
-                        <svc:ReaderAlignment>Left</svc:ReaderAlignment>
-                        <svc:ReaderAlignment>Justify</svc:ReaderAlignment>
-                    </ComboBox>
+                    <TextBlock Grid.Row="4" Text="Между страницами" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="4" Grid.Column="1" Minimum="16" Maximum="120" Increment="4" FormatString="0" Value="{Binding PageGap}" HorizontalAlignment="Left" Width="120" />
+
+                    <TextBlock Grid.Row="5" Text="Поля страницы" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="5" Grid.Column="1" Minimum="16" Maximum="96" Increment="4" FormatString="0" Value="{Binding HorizontalMargin}" HorizontalAlignment="Left" Width="120" />
+
+                    <TextBlock Grid.Row="6" Text="Зона перелистывания, %" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="6" Grid.Column="1" Minimum="5" Maximum="35" Increment="1" FormatString="0" Value="{Binding TapZoneWidthPercent}" HorizontalAlignment="Left" Width="120" />
+
+                    <TextBlock Grid.Row="7" Text="Тема" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="7" Grid.Column="1" ItemsSource="{Binding ThemeOptions}" SelectedItem="{Binding SelectedTheme}" HorizontalAlignment="Stretch" />
+
+                    <TextBlock Grid.Row="8" Text="Выравнивание" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="8" Grid.Column="1" ItemsSource="{Binding AlignmentOptions}" SelectedItem="{Binding SelectedAlignment}" HorizontalAlignment="Stretch" />
                 </Grid>
                 <CheckBox Content="Переносы" IsChecked="{Binding Hyphenation}" />
                 <CheckBox Content="Анимация смены страницы" IsChecked="{Binding PageAnimation}" />
@@ -71,29 +80,32 @@
 
             <StackPanel Spacing="12">
                 <TextBlock Text="Синхронизация" Classes="h2" />
-                <TextBlock Classes="caption" Text="{Binding SyncHint}" TextWrapping="Wrap" />
-                <ComboBox SelectedItem="{Binding SyncProvider}" HorizontalAlignment="Left" MinWidth="220">
-                    <svc:SyncProviderKind>None</svc:SyncProviderKind>
-                    <svc:SyncProviderKind>WebDav</svc:SyncProviderKind>
-                    <svc:SyncProviderKind>GoogleDrive</svc:SyncProviderKind>
-                </ComboBox>
-                <ComboBox SelectedItem="{Binding SyncMode}" HorizontalAlignment="Left" MinWidth="220">
-                    <svc:SyncMode>ReadingStatus</svc:SyncMode>
-                    <svc:SyncMode>StatusAndBooks</svc:SyncMode>
-                </ComboBox>
-                <TextBox Text="{Binding WebDavUrl}" PlaceholderText="Адрес WebDAV" />
-                <TextBox Text="{Binding WebDavUser}" PlaceholderText="Логин WebDAV" />
-                <TextBox Text="{Binding WebDavPassword}" PlaceholderText="Пароль WebDAV" PasswordChar="•" />
-                <TextBox Text="{Binding GoogleClientId}" PlaceholderText="Google client id" />
-                <TextBox Text="{Binding GoogleClientSecret}" PlaceholderText="Google client secret" PasswordChar="•" />
-                <TextBox Text="{Binding GoogleDriveFolderId}" PlaceholderText="Id папки Google Drive" />
-                <TextBox Text="{Binding BooksFolder}" PlaceholderText="Папка книг Moon+, по умолчанию Books" />
-                <NumericUpDown Minimum="1" Maximum="180" Value="{Binding SyncInterval}" HorizontalAlignment="Left" Width="120" />
-                <CheckBox Content="Автоматически принимать чужую позицию" IsChecked="{Binding AutoAccept}" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Classes="primary" Content="Сохранить синхронизацию" Command="{Binding SaveSyncCommand}" />
-                    <Button Content="Проверить соединение" Command="{Binding TestSyncCommand}" />
-                </StackPanel>
+                <TextBlock Classes="caption" Text="{Binding SyncHint}" IsVisible="{Binding UsesGoogle}" TextWrapping="Wrap" />
+                <TextBlock Classes="caption" Text="Служба" />
+                <ComboBox ItemsSource="{Binding SyncProviderOptions}" SelectedItem="{Binding SelectedSyncProvider}" HorizontalAlignment="Stretch" />
+                <TextBlock IsVisible="{Binding SyncEnabled}" Classes="caption" Text="Что синхронизировать" />
+                <ComboBox IsVisible="{Binding SyncEnabled}" ItemsSource="{Binding SyncModeOptions}" SelectedItem="{Binding SelectedSyncMode}" HorizontalAlignment="Stretch" />
+                <TextBlock IsVisible="{Binding UsesWebDav}" Classes="caption" Text="Адрес WebDAV" />
+                <TextBox IsVisible="{Binding UsesWebDav}" Text="{Binding WebDavUrl}" PlaceholderText="https://example.com/remote.php/dav/files/user/" />
+                <TextBlock IsVisible="{Binding UsesWebDav}" Classes="caption" Text="Логин WebDAV" />
+                <TextBox IsVisible="{Binding UsesWebDav}" Text="{Binding WebDavUser}" PlaceholderText="Логин" />
+                <TextBlock IsVisible="{Binding UsesWebDav}" Classes="caption" Text="Пароль WebDAV" />
+                <TextBox IsVisible="{Binding UsesWebDav}" Text="{Binding WebDavPassword}" PlaceholderText="Пароль" PasswordChar="•" />
+                <TextBlock IsVisible="{Binding UsesGoogle}" Classes="caption" Text="Google client id" />
+                <TextBox IsVisible="{Binding UsesGoogle}" Text="{Binding GoogleClientId}" PlaceholderText="Google client id" />
+                <TextBlock IsVisible="{Binding UsesGoogle}" Classes="caption" Text="Google client secret" />
+                <TextBox IsVisible="{Binding UsesGoogle}" Text="{Binding GoogleClientSecret}" PlaceholderText="Google client secret" PasswordChar="•" />
+                <TextBlock IsVisible="{Binding UsesGoogle}" Classes="caption" Text="Папка Google Drive" />
+                <TextBox IsVisible="{Binding UsesGoogle}" Text="{Binding GoogleDriveFolderId}" PlaceholderText="Id папки Google Drive" />
+                <TextBlock IsVisible="{Binding SyncEnabled}" Classes="caption" Text="Папка книг Moon+" />
+                <TextBox IsVisible="{Binding SyncEnabled}" Text="{Binding BooksFolder}" PlaceholderText="Books" />
+                <TextBlock IsVisible="{Binding SyncEnabled}" Classes="caption" Text="Интервал, минуты" />
+                <NumericUpDown IsVisible="{Binding SyncEnabled}" Minimum="1" Maximum="180" Value="{Binding SyncInterval}" HorizontalAlignment="Left" Width="120" />
+                <CheckBox IsVisible="{Binding SyncEnabled}" Content="Автоматически принимать чужую позицию" IsChecked="{Binding AutoAccept}" />
+                <WrapPanel Orientation="Horizontal">
+                    <Button Classes="primary" Content="Сохранить синхронизацию" Margin="0,0,8,8" Command="{Binding SaveSyncCommand}" />
+                    <Button Content="Сохранить и проверить соединение" IsVisible="{Binding SyncEnabled}" Margin="0,0,8,8" Command="{Binding TestSyncCommand}" />
+                </WrapPanel>
             </StackPanel>
 
             <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
